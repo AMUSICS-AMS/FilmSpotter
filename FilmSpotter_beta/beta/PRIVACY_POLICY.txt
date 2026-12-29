@@ -1,6 +1,6 @@
 # FilmSpotter Privacy Policy
 
-**Last Updated:** December 29, 2026
+**Last Updated:** December 30, 2026
 
 ## 1. Introduction
 
@@ -15,6 +15,8 @@ FilmSpotter ("we," "our," or "us") is committed to protecting your privacy. This
 - **Session IDs and Passwords:** Optional session passwords you create
 - **Chat Messages and Video Links:** Messages you send in a session, and the video link the host enters
 - **Pro Waiting List Email:** If you join the FilmSpotter Pro waiting list, the email address you enter
+- **Account Information (optional):** If you choose "Sign in with Google", Google gives us your name, email address, and profile photo, and a unique account ID. We use these only to show you who is signed in and to list the sessions you started in "My sessions". We never receive your Google password.
+- **Anonymous Identifier:** Even if you never sign in, the Service gives your browser a random anonymous ID so that the database can tell participants apart and keep sessions secure. It contains no personal information.
 
 ### 2.2 Information Automatically Collected
 - **Browser Information:** Browser type, version, and operating system
@@ -47,7 +49,8 @@ We use collected information to:
 
 ### 4.1 Session Data (Google Firebase)
 - Session details (session name, project name, video link, participant names and permissions), markers, notes, and chat messages are stored in Google Firebase so that participants can collaborate in real time
-- Session data is deleted when the host ends the session. Sessions that are never ended may remain stored until we remove them. You can ask us to delete a session at any time by emailing andrew@andrewmorgansmith.com.
+- Session passwords are not stored in readable form; only a salted one-way hash is kept. The video link and password hash are kept in a private record that only the session's participants and its owner can read. Markers, notes, chat, and the participant list can likewise only be read by participants and the owner.
+- When a host ends a session, it is closed for everyone but its markers and chat are kept in the host's "My sessions" list so the host can export or reopen it. The free plan keeps the host's latest 5 sessions; when a sixth is ended, the oldest ended session and all of its data are deleted automatically. A host can also delete a session permanently at any time from "My sessions". You can ask us to delete a session at any time by emailing andrew@andrewmorgansmith.com.
 - Session links are hard to guess, but anyone with a session link can join. Do not put confidential information in session names, markers, or chat that you would not want other participants to see. We are working on stronger access controls
 
 ### 4.2 Local Storage (Browser)
@@ -92,7 +95,8 @@ However, no method of transmission over the Internet is 100% secure. We cannot g
 - Clearing your browser data will permanently delete all local session information
 
 ### 7.2 Server Data
-- Session data is retained until the host ends the session. Sessions that are never ended may remain stored until we remove them.
+- Session data is retained until the host deletes it, or until it is automatically removed under the free plan's limit of 5 saved sessions. Sessions that are never ended may remain stored until we remove them.
+- Account information from Google is kept for as long as you use the Service. You can sign out at any time, and you can ask us to delete your account data by emailing andrew@andrewmorgansmith.com.
 - You may request deletion of your data at any time
 
 ## 8. Your Rights and Choices
