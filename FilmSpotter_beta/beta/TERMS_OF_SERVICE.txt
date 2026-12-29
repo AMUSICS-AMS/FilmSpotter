@@ -1,0 +1,130 @@
+# FilmSpotter Terms of Service
+
+**Last Updated:** December 29, 2026
+
+## 1. Acceptance of Terms
+
+By accessing or using FilmSpotter ("Service"), you agree to be bound by these Terms of Service ("Terms"). If you do not agree to these Terms, do not use the Service.
+
+## 2. Description of Service
+
+FilmSpotter is a web-based collaborative video review tool designed for film and television post-production professionals. The Service allows users to:
+- Mark timecoded events in video files
+- Collaborate with team members in real-time
+- Export event lists (CSV today; other formats may be added)
+- Talk with other participants by optional voice and video call
+- Organize markers by department (Music, Sound, VFX, Edit, Color)
+
+### 2.1 Voice and Video Calls
+FilmSpotter sessions can include optional voice and video calls between participants.
+- Calls are optional. You choose whether to join, whether to unmute, and whether to turn on your camera. You join muted with your camera off.
+- Calls are sent directly between participants' browsers (peer-to-peer). FilmSpotter does not record, store, or listen to calls.
+- Participants can see and hear anything you transmit while your microphone or camera is on. You are responsible for what you say and show.
+- You may not record, capture, or redistribute another participant's audio or video without their consent. Laws on recording conversations vary by location, and you are responsible for following them.
+- Call quality depends on your network, device, and browser. We do not guarantee that calls will connect or be free of echo, delay, or interruption. Using headphones is recommended.
+- Calls are limited in size (currently up to 8 people on voice, and up to 5 cameras at a time). These limits may change.
+
+### 2.2 Viewer Watermarking
+Session hosts may turn on viewer watermarking. When it is on, each participant's display name and the session title appear over the picture they are watching so that screen recordings can be traced to a viewer. By joining a session with watermarking on, you agree to this. Watermarking is a deterrent only; it does not prevent copying.
+
+## 3. User Accounts and Responsibilities
+
+### 3.1 Account Security
+- You are responsible for maintaining the confidentiality of session IDs and passwords
+- You are responsible for all activities that occur under your account
+- You must notify us immediately of any unauthorized use of your account
+
+### 3.2 User Conduct
+You agree NOT to:
+- Use the Service for any illegal purpose
+- Upload, share, or link to content that infringes on intellectual property rights
+- Upload malicious code, viruses, or harmful content
+- Attempt to gain unauthorized access to the Service or other users' data
+- Interfere with or disrupt the Service or servers
+
+## 4. Content and Intellectual Property
+
+### 4.1 Your Content
+- You retain all rights to video files and content you upload or link to
+- You grant FilmSpotter a limited license to process and display your content solely for providing the Service
+- You are solely responsible for ensuring you have the rights to use and share any content
+
+### 4.2 Our Intellectual Property
+- FilmSpotter and its original content, features, and functionality are owned by Andrew Morgan Smith Music
+- The Service is protected by copyright, trademark, and other laws
+- You may not copy, modify, distribute, sell, or lease any part of our Service without explicit permission
+
+## 5. Third-Party Services
+
+FilmSpotter integrates with third-party services (Dropbox, Vimeo, Google Drive, etc.). Your use of these services is subject to their respective terms of service and privacy policies. We are not responsible for the availability, content, or practices of third-party services.
+
+## 6. Data Storage and Privacy
+
+### 6.1 Session Data
+- Session data (session name, project name, video link, participant names and permissions, markers, notes, and chat messages) is stored in Google Firebase so that participants can collaborate in real time
+- Your browser's local storage is also used for preferences and recent sessions
+- Session data is deleted when the host ends the session
+- Session links are hard to guess, but anyone with a session link can join. Do not put confidential information in session names, markers, or chat that you would not want other participants to see. We are working on stronger access controls
+
+### 6.2 Video Files
+- FilmSpotter does NOT host or store your video files
+- Videos are streamed directly from your chosen hosting service (Dropbox, Vimeo, etc.)
+- We never have access to your actual video files
+
+### 6.3 Pro Waiting List
+- If you join the FilmSpotter Pro waiting list, we collect the email address you enter and use it only to tell you about FilmSpotter Pro. You can ask us to remove it at any time
+
+## 7. Disclaimers and Limitations of Liability
+
+### 7.1 Service Provided "As Is"
+THE SERVICE IS PROVIDED "AS IS" AND "AS AVAILABLE" WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT.
+
+### 7.2 No Guarantee of Accuracy
+- We do not guarantee the accuracy of timecode calculations, frame rates, or exported data
+- Users are responsible for verifying all exported data before use in production
+
+### 7.3 Limitation of Liability
+IN NO EVENT SHALL FILMSPOTTER BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, OR PUNITIVE DAMAGES, INCLUDING BUT NOT LIMITED TO LOSS OF PROFITS, DATA, USE, OR OTHER INTANGIBLE LOSSES, RESULTING FROM:
+- Your use or inability to use the Service
+- Unauthorized access to or alteration of your data
+- Any content obtained from the Service
+- Loss of work or production delays resulting from Service errors
+
+OUR TOTAL LIABILITY SHALL NOT EXCEED THE AMOUNT YOU PAID US IN THE PAST 12 MONTHS (IF ANY).
+
+## 8. Indemnification
+
+You agree to indemnify and hold harmless FilmSpotter and its affiliates from any claims, damages, losses, liabilities, and expenses (including legal fees) arising from:
+- Your use of the Service
+- Your violation of these Terms
+- Your violation of any rights of another party
+- Content you upload, link to, or share through the Service
+
+## 9. Termination
+
+### 9.1 By You
+You may stop using the Service at any time. Hosts can end a session to delete its data, and you can clear your browser data to remove local information.
+
+### 9.2 By Us
+We reserve the right to suspend or terminate your access to the Service at any time, with or without cause, with or without notice.
+
+## 10. Changes to Terms
+
+We reserve the right to modify these Terms at any time. We will notify users of material changes by updating the "Last Updated" date. Your continued use of the Service after changes constitutes acceptance of the new Terms.
+
+## 11. Governing Law
+
+These Terms shall be governed by and construed in accordance with the laws of the United States, without regard to its conflict of law provisions.
+
+## 12. Contact
+
+For questions about these Terms, contact us at:
+andrew@andrewmorgansmith.com
+
+## 13. Severability
+
+If any provision of these Terms is found to be unenforceable, the remaining provisions will remain in full force and effect.
+
+## 14. Entire Agreement
+
+These Terms constitute the entire agreement between you and FilmSpotter regarding the Service and supersede all prior agreements.

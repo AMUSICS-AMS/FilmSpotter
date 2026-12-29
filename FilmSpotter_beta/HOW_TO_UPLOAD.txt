@@ -1,0 +1,49 @@
+FILMSPOTTER BETA - HOW TO PUT IT ON filmspotter.io/beta
+=========================================================
+
+What this does
+  Adds a separate copy of the new version at https://filmspotter.io/beta/
+  Your main site (filmspotter.io) is NOT changed. If anything goes wrong, delete
+  the "beta" folder on GitHub and the site is exactly as it was.
+
+Steps (about 2 minutes)
+  1. Go to https://github.com/AMUSICS-AMS/FilmSpotter
+  2. Click "Add file" > "Upload files".
+  3. Drag the FOLDER named "beta" (from inside FilmSpotter_beta) into the page.
+     GitHub keeps the folder, so the files end up in the repo under beta/.
+     You should see 5 files listed: index.html, styles.css, voice.js,
+     TERMS_OF_SERVICE.txt, PRIVACY_POLICY.txt.
+  4. At the bottom, type a message like "Add beta preview" and click
+     "Commit changes" (the main branch is fine).
+  5. Wait 1-2 minutes, then open https://filmspotter.io/beta/
+     (If you see the old page, hard-refresh: Cmd+Shift+R.)
+
+Do NOT drag anything into the top level of the repo, and do not touch the
+existing index.html there. The "beta" folder is self-contained.
+
+Testing with a friend (the part I could not do)
+  - Host: open https://filmspotter.io/beta/ and create a session. Copy the
+    session link from the header (it will point at /beta/...). Send it.
+  - Both of you: click "Join voice" in the sidebar, unmute, talk. Try the
+    camera button. Check that you do NOT hear the movie twice. Headphones help.
+  - While the movie plays, have each person press play/pause and seek. Try
+    "Sync" (unsync) and "Resync".
+  - Try it in Safari and Firefox too if you can, and on a phone.
+  - Send me what you notice (anything odd, any time it fails to connect).
+
+Notes
+  - The beta uses your real database for session data (the same one as the main
+    site). Beta sessions are separate from main-site sessions, but they live in
+    the same place, and the database still has the old open rules.
+  - Google Analytics counts beta visits with the main site.
+  - Browser storage is shared with the main site (same domain), so recent
+    sessions you opened on one may show on the other. Harmless.
+  - The beta page includes a "noindex" line so search engines skip it. When we
+    promote the beta to the main site, that line is removed.
+
+Optional: optional_update_main_site_legal_files/
+  The two legal files with your company info filled in and the calls /
+  watermark / Firebase corrections. The OLD main-site files still say data never
+  leaves your browser, which is not true. You can upload these two files to the
+  top level of the repo (replacing the old ones) whenever you like, even before
+  the beta goes live. Have a lawyer glance at them when you can.

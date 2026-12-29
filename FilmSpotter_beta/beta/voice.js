@@ -1,0 +1,611 @@
+/* ==========================================================================
+   FilmSpotter — Voice & video calling (peer-to-peer WebRTC mesh)
+
+   - Audio and (optional) small video tiles travel directly between browsers.
+     The movie is NOT sent through here; everyone still streams it from the
+     host's source. Nothing is recorded or stored.
+   - Firestore is only used as the "phone book" and for the connection
+     handshake (sessions/{id}/voice and sessions/{id}/signals).
+   - Everyone joins MUTED, camera OFF. Joining is opt-in.
+   - Limits: 8 people on voice; 5 camera seats, first come first served (everyone else stays voice-only).
+
+   Depends on the global `app` object from index.html.
+   ========================================================================== */
+(function () {
+    'use strict';
+
+    // STUN lets most home/office networks connect directly. A few strict corporate
+    // networks need a TURN relay as well: add one here when Pro launches, e.g.
+    // { urls: 'turn:turn.example.com:3478', username: '...', credential: '...' }
+    const ICE_CONFIG = {
+        iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' }
+        ]
+    };
+    const MAX_VOICE = 8;          // people in a call
+    const MAX_VIDEO = 5;          // camera "seats": the first 5 cameras stay on, everyone else is voice-only
+    const HEARTBEAT_MS = 15000;
+    const STALE_MS = 50000;       // a call member with no heartbeat for this long is treated as gone
+    const CONNECT_TIMEOUT_MS = 20000;
+    const SPEAK_THRESHOLD = 0.035;
+
+    const V = {
+        joined: false,
+        listenOnly: false,     // joined without a microphone (permission denied / none found)
+        muted: true,
+        camOn: false,
+        camAt: 0,
+        joinedAt: 0,
+        micStream: null,
+        micTrack: null,
+        camStream: null,
+        camTrack: null,
+        peers: {},             // remoteId -> { pc, audioEl, videoStream, initiator, timer, pending: [] }
+        roster: {},            // id -> { name, joinedAt, muted, cam }
+        unsubs: [],
+        heartbeat: null,
+        audioCtx: null,
+        analysers: {},         // id -> { analyser, data, speaking }
+        levelTimer: null,
+        tiles: {},             // id -> { el, videoEl }
+
+        // ------------------------------------------------------------ helpers
+        sessionRef() { return app.db.collection('sessions').doc(app.sessionId); },
+        myId() { return app.myParticipantId; },
+        toast(msg, isError) { try { app.showMessage(msg, !!isError); } catch (e) { console.log(msg); } },
+        el(id) { return document.getElementById(id); },
+
+        // Higher (joinedAt, id) is the "newer" member and is the one who makes the call.
+        iInitiate(remoteId) {
+            const me = this.roster[this.myId()] || { joinedAt: this.joinedAt };
+            const them = this.roster[remoteId];
+            if (!them) return false;
+            if (me.joinedAt !== them.joinedAt) return me.joinedAt > them.joinedAt;
+            return this.myId() > remoteId;
+        },
+
+        liveRosterIds() { return Object.keys(this.roster); },
+
+        // ------------------------------------------------------------ join / leave
+        async join() {
+            this.blurFocus();
+            if (this.joined) return;
+            if (!app.db || !app.sessionId || !app.myParticipantId) {
+                this.toast('Enter a session first, then join voice.', true);
+                return;
+            }
+            if (!window.RTCPeerConnection) {
+                this.toast('This browser does not support voice chat.', true);
+                return;
+            }
+            if (this.liveRosterIds().filter(id => id !== this.myId()).length >= MAX_VOICE) {
+                this.toast('This call is full (' + MAX_VOICE + ' people).', true);
+                return;
+            }
+
+            // Microphone: start muted. If it is blocked we still join as a listener.
+            this.listenOnly = false;
+            try {
+                this.micStream = await navigator.mediaDevices.getUserMedia({
+                    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+                    video: false
+                });
+                this.micTrack = this.micStream.getAudioTracks()[0];
+                this.micTrack.enabled = false;   // muted by default
+            } catch (e) {
+                console.warn('Microphone unavailable:', e);
+                this.listenOnly = true;
+                this.toast('No microphone access. You joined as a listener.', true);
+            }
+
+            try {
+                this.audioCtx = this.audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+                if (this.audioCtx.state === 'suspended') await this.audioCtx.resume();
+            } catch (e) { console.warn('AudioContext unavailable:', e); }
+
+            this.muted = true;
+            this.camOn = false;
+            this.joined = true;
+            this.joinedAt = Date.now();
+            this.roster = {};
+            this.roster[this.myId()] = { name: app.userName, joinedAt: this.joinedAt, muted: true, cam: false };
+
+            try {
+                await this.sessionRef().collection('voice').doc(this.myId()).set({
+                    name: app.userName,
+                    joinedAt: this.joinedAt,
+                    muted: true,
+                    cam: false,
+                    camAt: 0,
+                    ts: firebase.firestore.FieldValue.serverTimestamp()
+                });
+            } catch (e) {
+                console.error('Could not announce in call:', e);
+                this.toast('Could not join voice. Check your connection.', true);
+                await this.leave(true);
+                return;
+            }
+
+            this.listenRoster();
+            this.listenSignals();
+            this.heartbeat = setInterval(() => this.beat(), HEARTBEAT_MS);
+            this.levelTimer = setInterval(() => this.pollLevels(), 120);
+            this.renderCallUI();
+            if (this.micTrack) this.attachAnalyser(this.myId(), this.micStream);
+        },
+
+        async leave(quiet) {
+            this.blurFocus();
+            const wasJoined = this.joined;
+            this.joined = false;
+
+            this.unsubs.forEach(u => { try { u(); } catch (e) {} });
+            this.unsubs = [];
+            if (this.heartbeat) { clearInterval(this.heartbeat); this.heartbeat = null; }
+            if (this.levelTimer) { clearInterval(this.levelTimer); this.levelTimer = null; }
+
+            Object.keys(this.peers).forEach(id => this.closePeer(id));
+            [this.micStream, this.camStream].forEach(s => { if (s) s.getTracks().forEach(t => t.stop()); });
+            this.micStream = this.micTrack = this.camStream = this.camTrack = null;
+            this.camOn = false;
+            this.muted = true;
+            this.analysers = {};
+
+            const tiles = this.el('callTiles');
+            if (tiles) tiles.innerHTML = '';
+            this.tiles = {};
+            this.roster = {};
+
+            if (wasJoined && app.db && app.sessionId && this.myId()) {
+                try { await this.sessionRef().collection('voice').doc(this.myId()).delete(); } catch (e) {}
+            }
+            this.renderCallUI();
+            if (!quiet && wasJoined) this.toast('You left the call');
+        },
+
+        async beat() {
+            if (!this.joined) return;
+            try {
+                await this.sessionRef().collection('voice').doc(this.myId()).update({
+                    ts: firebase.firestore.FieldValue.serverTimestamp()
+                });
+            } catch (e) { /* doc may have been removed (session ended) */ }
+        },
+
+        // ------------------------------------------------------------ roster
+        listenRoster() {
+            const unsub = this.sessionRef().collection('voice').onSnapshot(snap => {
+                if (!this.joined) return;
+                const docs = [];
+                snap.forEach(d => docs.push({ id: d.id, data: d.data() }));
+                const toMs = t => (t && typeof t.toMillis === 'function') ? t.toMillis() : null;
+                let newest = 0;
+                docs.forEach(d => { const t = toMs(d.data.ts); if (t && t > newest) newest = t; });
+
+                const next = {};
+                docs.forEach(d => {
+                    const t = toMs(d.data.ts);
+                    // pending server timestamp (null) = just written = live
+                    if (t !== null && newest - t > STALE_MS && d.id !== this.myId()) return;
+                    next[d.id] = {
+                        name: d.data.name || 'Guest',
+                        joinedAt: d.data.joinedAt || 0,
+                        muted: d.data.muted !== false,
+                        cam: !!d.data.cam,
+                        camAt: d.data.camAt || 0
+                    };
+                });
+                // I am always in my own roster, even before the first snapshot includes me
+                if (!next[this.myId()]) next[this.myId()] = { name: app.userName, joinedAt: this.joinedAt, muted: this.muted, cam: this.camOn, camAt: this.camAt || 0 };
+                this.roster = next;
+
+                // Drop connections to people who left
+                Object.keys(this.peers).forEach(id => { if (!next[id]) this.closePeer(id); });
+                // Call people who joined before me
+                Object.keys(next).forEach(id => {
+                    if (id === this.myId()) return;
+                    if (!this.peers[id] && this.iInitiate(id)) this.connect(id);
+                });
+
+                this.enforceVideoCap();
+                this.renderCallUI();
+            }, err => console.error('Voice roster listener error:', err));
+            this.unsubs.push(unsub);
+        },
+
+        count() { return this.liveRosterIds().length; },
+
+        // Camera seats: people with a camera on, oldest first.
+        camOrder() {
+            return Object.keys(this.roster).filter(id => this.roster[id].cam)
+                .sort((a, b) => (this.roster[a].camAt - this.roster[b].camAt) || (a < b ? -1 : 1));
+        },
+        seatsTaken() { return this.camOrder().length; },
+        videoAllowed() { return this.camOn || this.seatsTaken() < MAX_VIDEO; },
+
+        // If two people grabbed the last seat at the same moment, the later one steps back.
+        enforceVideoCap() {
+            if (!this.camOn) return;
+            const order = this.camOrder();
+            const rank = order.indexOf(this.myId());
+            if (rank >= MAX_VIDEO) {
+                this.stopCamera();
+                this.toast('All ' + MAX_VIDEO + ' camera spots were taken. You are on voice only.');
+            }
+        },
+
+        // ------------------------------------------------------------ signaling
+        listenSignals() {
+            const unsub = this.sessionRef().collection('signals').where('to', '==', this.myId())
+                .onSnapshot(snap => {
+                    snap.docChanges().forEach(ch => {
+                        if (ch.type !== 'added') return;
+                        const d = ch.doc.data();
+                        ch.doc.ref.delete().catch(() => {});
+                        if (!this.joined) return;
+                        if (Date.now() - (d.ts || 0) > 60000) return;   // stale leftovers
+                        this.onSignal(d).catch(e => console.error('Signal error:', e));
+                    });
+                }, err => console.error('Signal listener error:', err));
+            this.unsubs.push(unsub);
+        },
+
+        send(to, kind, payload) {
+            return this.sessionRef().collection('signals').add({
+                to, from: this.myId(), kind, data: JSON.stringify(payload), ts: Date.now()
+            }).catch(e => console.error('Signal send failed:', e));
+        },
+
+        async onSignal(sig) {
+            const from = sig.from;
+            const payload = JSON.parse(sig.data);
+            if (sig.kind === 'offer') {
+                if (this.peers[from]) this.closePeer(from);     // they restarted: start clean
+                const peer = this.createPeer(from, false);
+                await peer.pc.setRemoteDescription(payload);
+                this.bindSenders(peer);
+                await this.flushPending(peer);
+                const answer = await peer.pc.createAnswer();
+                await peer.pc.setLocalDescription(answer);
+                await this.send(from, 'answer', peer.pc.localDescription.toJSON());
+            } else if (sig.kind === 'answer') {
+                const peer = this.peers[from];
+                if (peer && peer.pc.signalingState === 'have-local-offer') {
+                    await peer.pc.setRemoteDescription(payload);
+                    await this.flushPending(peer);
+                }
+            } else if (sig.kind === 'ice') {
+                const peer = this.peers[from];
+                if (!peer) return;
+                if (peer.pc.remoteDescription) {
+                    try { await peer.pc.addIceCandidate(payload); } catch (e) { /* late candidate */ }
+                } else {
+                    peer.pending.push(payload);
+                }
+            }
+        },
+
+        async flushPending(peer) {
+            const list = peer.pending.splice(0);
+            for (const c of list) { try { await peer.pc.addIceCandidate(c); } catch (e) {} }
+        },
+
+        // ------------------------------------------------------------ peers
+        createPeer(remoteId, initiator) {
+            const pc = new RTCPeerConnection(ICE_CONFIG);
+            const peer = { pc, initiator, pending: [], audioEl: null, videoStream: null, timer: null, retried: false };
+            this.peers[remoteId] = peer;
+
+            // The caller creates one audio + one video slot, so turning the camera on/off
+            // later is a simple track swap with no renegotiation. The answerer instead
+            // adopts the slots from the offer (see bindSenders) -- creating its own
+            // would leave them unused and it would send nothing back.
+            if (initiator) {
+                pc.addTransceiver('audio', { direction: 'sendrecv' });
+                pc.addTransceiver('video', { direction: 'sendrecv' });
+                this.bindSenders(peer);
+            }
+
+            pc.onicecandidate = e => { if (e.candidate) this.send(remoteId, 'ice', e.candidate.toJSON()); };
+            pc.ontrack = e => {
+                if (e.track.kind === 'audio') {
+                    const stream = e.streams[0] || new MediaStream([e.track]);
+                    if (!peer.audioEl) {
+                        const a = document.createElement('audio');
+                        a.autoplay = true;
+                        a.setAttribute('playsinline', '');
+                        a.style.display = 'none';
+                        document.body.appendChild(a);
+                        peer.audioEl = a;
+                    }
+                    peer.audioEl.srcObject = stream;
+                    peer.audioEl.play().catch(() => {});
+                    this.attachAnalyser(remoteId, stream);
+                } else if (e.track.kind === 'video') {
+                    peer.videoStream = new MediaStream([e.track]);
+                    this.renderCallUI();
+                }
+            };
+            pc.onconnectionstatechange = () => {
+                const st = pc.connectionState;
+                if (st === 'connected') {
+                    if (peer.timer) { clearTimeout(peer.timer); peer.timer = null; }
+                } else if (st === 'failed') {
+                    this.retryPeer(remoteId);
+                }
+            };
+
+            // Give up on a connection that never completes (e.g. the other tab was closed)
+            peer.timer = setTimeout(() => {
+                if (this.peers[remoteId] === peer && peer.pc.connectionState !== 'connected') this.retryPeer(remoteId);
+            }, CONNECT_TIMEOUT_MS);
+            return peer;
+        },
+
+        // Attach my mic/camera to the negotiated audio + video slots of this connection.
+        bindSenders(peer) {
+            peer.pc.getTransceivers().forEach(t => {
+                const kind = t.receiver && t.receiver.track && t.receiver.track.kind;
+                if (!kind) return;
+                try { t.direction = 'sendrecv'; } catch (e) {}
+                if (kind === 'audio') {
+                    peer.audioSender = t.sender;
+                    if (this.micTrack) t.sender.replaceTrack(this.micTrack).catch(() => {});
+                } else if (kind === 'video') {
+                    peer.videoSender = t.sender;
+                    if (this.camTrack) t.sender.replaceTrack(this.camTrack).then(() => this.limitBitrate(t.sender)).catch(() => {});
+                }
+            });
+        },
+
+        async connect(remoteId) {
+            const peer = this.createPeer(remoteId, true);
+            try {
+                const offer = await peer.pc.createOffer();
+                await peer.pc.setLocalDescription(offer);
+                await this.send(remoteId, 'offer', peer.pc.localDescription.toJSON());
+            } catch (e) {
+                console.error('Offer failed:', e);
+                this.closePeer(remoteId);
+            }
+        },
+
+        retryPeer(remoteId) {
+            const old = this.peers[remoteId];
+            const wasInitiator = old && old.initiator;
+            const retried = old && old.retried;
+            this.closePeer(remoteId);
+            // Only the original caller retries, once, and only if the person is still in the call.
+            if (this.joined && wasInitiator && !retried && this.roster[remoteId]) {
+                setTimeout(() => {
+                    if (this.joined && this.roster[remoteId] && !this.peers[remoteId]) {
+                        this.connect(remoteId).then(() => { if (this.peers[remoteId]) this.peers[remoteId].retried = true; });
+                    }
+                }, 1500);
+            }
+        },
+
+        closePeer(remoteId) {
+            const peer = this.peers[remoteId];
+            if (!peer) return;
+            if (peer.timer) clearTimeout(peer.timer);
+            try { peer.pc.close(); } catch (e) {}
+            if (peer.audioEl) { peer.audioEl.srcObject = null; peer.audioEl.remove(); }
+            delete this.peers[remoteId];
+            delete this.analysers[remoteId];
+            this.renderCallUI();
+        },
+
+        limitBitrate(sender) {
+            try {
+                const p = sender.getParameters();
+                if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+                p.encodings[0].maxBitrate = 250000;   // small tiles don't need HD
+                p.encodings[0].maxFramerate = 15;
+                sender.setParameters(p).catch(() => {});
+            } catch (e) {}
+        },
+
+        // ------------------------------------------------------------ mic / camera
+        async setMyState(patch) {
+            Object.assign(this.roster[this.myId()] || (this.roster[this.myId()] = {}), patch);
+            try { await this.sessionRef().collection('voice').doc(this.myId()).update(patch); } catch (e) {}
+        },
+
+        toggleMute() {
+            this.blurFocus();
+            if (!this.joined) return;
+            if (!this.micTrack) {
+                this.toast('No microphone available. You are a listener.', true);
+                return;
+            }
+            this.muted = !this.muted;
+            this.micTrack.enabled = !this.muted;
+            this.setMyState({ muted: this.muted });
+            this.renderCallUI();
+        },
+
+        async toggleCam() {
+            this.blurFocus();
+            if (!this.joined) return;
+            if (this.camOn) { this.stopCamera(); return; }
+            if (!this.videoAllowed()) {
+                this.toast('All ' + MAX_VIDEO + ' camera spots are taken. You can still talk.', true);
+                return;
+            }
+            try {
+                this.camStream = await navigator.mediaDevices.getUserMedia({
+                    video: { width: { ideal: 320 }, height: { ideal: 180 }, frameRate: { ideal: 15, max: 20 } },
+                    audio: false
+                });
+            } catch (e) {
+                console.warn('Camera unavailable:', e);
+                this.toast('Could not start the camera.', true);
+                return;
+            }
+            this.camTrack = this.camStream.getVideoTracks()[0];
+            this.camOn = true;
+            this.camAt = Date.now();
+            for (const id of Object.keys(this.peers)) {
+                const s = this.peers[id].videoSender;
+                if (!s) continue;
+                try { await s.replaceTrack(this.camTrack); this.limitBitrate(s); } catch (e) {}
+            }
+            this.setMyState({ cam: true, camAt: this.camAt });
+            this.renderCallUI();
+        },
+
+        stopCamera() {
+            if (!this.camOn && !this.camTrack) return;
+            Object.keys(this.peers).forEach(id => { try { if (this.peers[id].videoSender) this.peers[id].videoSender.replaceTrack(null); } catch (e) {} });
+            if (this.camStream) this.camStream.getTracks().forEach(t => t.stop());
+            this.camStream = this.camTrack = null;
+            this.camOn = false;
+            this.camAt = 0;
+            if (this.joined) this.setMyState({ cam: false, camAt: 0 });
+            this.renderCallUI();
+        },
+
+        // ------------------------------------------------------------ speaking indicator
+        attachAnalyser(id, stream) {
+            if (!this.audioCtx || !stream || !stream.getAudioTracks().length) return;
+            try {
+                const src = this.audioCtx.createMediaStreamSource(stream);
+                const analyser = this.audioCtx.createAnalyser();
+                analyser.fftSize = 512;
+                src.connect(analyser);   // analysis only; never connected to speakers
+                this.analysers[id] = { analyser, data: new Uint8Array(analyser.fftSize), speaking: false };
+            } catch (e) { console.warn('Analyser failed:', e); }
+        },
+
+        pollLevels() {
+            Object.keys(this.analysers).forEach(id => {
+                const a = this.analysers[id];
+                a.analyser.getByteTimeDomainData(a.data);
+                let sum = 0;
+                for (let i = 0; i < a.data.length; i++) { const v = (a.data[i] - 128) / 128; sum += v * v; }
+                const rms = Math.sqrt(sum / a.data.length);
+                let speaking = rms > SPEAK_THRESHOLD;
+                if (id === this.myId() && this.muted) speaking = false;
+                const r = this.roster[id];
+                if (id !== this.myId() && r && r.muted) speaking = false;
+                if (speaking !== a.speaking) {
+                    a.speaking = speaking;
+                    const t = this.tiles[id];
+                    if (t) t.el.classList.toggle('speaking', speaking);
+                }
+            });
+        },
+
+        // ------------------------------------------------------------ UI
+        blurFocus() { try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {} },
+
+        renderCallUI() {
+            const body = this.el('callBody');
+            const joinBtn = this.el('callJoinBtn');
+            const countEl = this.el('callCount');
+            if (!body || !joinBtn) return;
+
+            body.classList.toggle('hidden', !this.joined);
+            joinBtn.classList.toggle('hidden', this.joined);
+            if (countEl) countEl.textContent = this.joined ? this.count() + ' in call' : '';
+
+            const mic = this.el('callMicBtn');
+            const cam = this.el('callCamBtn');
+            if (mic) {
+                mic.classList.toggle('is-muted', this.muted);
+                mic.classList.toggle('is-live', !this.muted);
+                mic.querySelector('.lbl-text').textContent = this.listenOnly ? 'No mic' : (this.muted ? 'Muted' : 'Live');
+                mic.disabled = this.listenOnly;
+                mic.title = this.muted ? 'Unmute your microphone' : 'Mute your microphone';
+            }
+            if (cam) {
+                cam.classList.toggle('active', this.camOn);
+                cam.querySelector('.lbl-text').textContent = this.camOn ? 'Camera on' : 'Camera';
+                const blocked = !this.videoAllowed() && !this.camOn;
+                cam.disabled = blocked;
+                cam.title = blocked ? 'All ' + MAX_VIDEO + ' camera spots are taken' : (this.camOn ? 'Turn camera off' : 'Turn camera on');
+            }
+            const note = this.el('callNote');
+            if (note) {
+                note.textContent = !this.videoAllowed()
+                    ? 'All ' + MAX_VIDEO + ' camera spots are taken. You can still talk and listen.'
+                    : 'Camera spots: ' + this.seatsTaken() + ' of ' + MAX_VIDEO + ' in use. Headphones give the cleanest sound.';
+            }
+            if (this.joined) this.renderTiles();
+        },
+
+        renderTiles() {
+            const wrap = this.el('callTiles');
+            if (!wrap) return;
+            const ids = Object.keys(this.roster).sort((a, b) => {
+                if (a === this.myId()) return -1;
+                if (b === this.myId()) return 1;
+                return (this.roster[a].joinedAt - this.roster[b].joinedAt);
+            });
+            wrap.dataset.n = ids.length;
+            // remove tiles for people who left
+            Object.keys(this.tiles).forEach(id => {
+                if (!this.roster[id]) { this.tiles[id].el.remove(); delete this.tiles[id]; }
+            });
+
+            ids.forEach(id => {
+                const r = this.roster[id];
+                const mine = id === this.myId();
+                let t = this.tiles[id];
+                if (!t) {
+                    const el = document.createElement('div');
+                    el.className = 'call-tile';
+                    el.dataset.id = id;
+                    el.innerHTML = '<div class="tile-media"><span class="tile-avatar"></span></div>' +
+                        '<div class="tile-bar"><span class="tile-name"></span><span class="tile-mic"></span></div>';
+                    wrap.appendChild(el);
+                    t = this.tiles[id] = { el, videoEl: null, stream: null };
+                }
+                const el = t.el;
+                const nameEl = el.querySelector('.tile-name');
+                const name = (r.name || 'Guest') + (mine ? ' (you)' : '');
+                if (nameEl.textContent !== name) nameEl.textContent = name;
+                el.querySelector('.tile-avatar').textContent = (r.name || '?').trim().charAt(0).toUpperCase();
+
+                const muted = mine ? this.muted : r.muted;
+                el.classList.toggle('is-muted', !!muted);
+                el.querySelector('.tile-mic').innerHTML = muted ? MIC_OFF_SVG : MIC_ON_SVG;
+
+                // video
+                const stream = mine ? (this.camOn ? this.camStream : null)
+                                    : (r.cam && this.peers[id] ? this.peers[id].videoStream : null);
+                const media = el.querySelector('.tile-media');
+                if (stream) {
+                    if (!t.videoEl) {
+                        const v = document.createElement('video');
+                        v.autoplay = true; v.muted = true; v.playsInline = true;
+                        media.prepend(v);
+                        t.videoEl = v;
+                    }
+                    if (t.stream !== stream) { t.videoEl.srcObject = stream; t.stream = stream; t.videoEl.play().catch(() => {}); }
+                    if (mine) t.videoEl.classList.add('mirror');
+                    el.classList.add('has-video');
+                } else {
+                    if (t.videoEl) { t.videoEl.srcObject = null; t.videoEl.remove(); t.videoEl = null; t.stream = null; }
+                    el.classList.remove('has-video');
+                }
+                // keep DOM order = sorted order
+                wrap.appendChild(el);
+            });
+        }
+    };
+
+    const MIC_ON_SVG = '<svg class="i i-sm" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+    const MIC_OFF_SVG = '<svg class="i i-sm" viewBox="0 0 24 24"><path d="M3 3l18 18M9 9v2a3 3 0 0 0 5.1 2.1M15 9.3V6a3 3 0 0 0-5.7-1.3M5 11a7 7 0 0 0 11.2 5.6M19 11a7 7 0 0 1-.6 2.8M12 18v3"/></svg>';
+
+    // Best-effort goodbye when the tab closes (the heartbeat timeout covers the rest)
+    window.addEventListener('pagehide', () => {
+        if (V.joined && app.db && app.sessionId && V.myId()) {
+            try { V.sessionRef().collection('voice').doc(V.myId()).delete(); } catch (e) {}
+        }
+    });
+
+    app.voice = V;
+})();
