@@ -263,7 +263,7 @@
                             <select id="markerType">
                                 <option value="hit-point">Hit Point</option>
                             </select>
-                            <input type="text" id="hitPointNote" placeholder="Add a note for this marker..." />
+                            <input type="text" id="hitPointNote" placeholder="Add a note for this marker..." maxlength="8000" />
                             <button class="btn btn-signal" onclick="app.markHitPoint()">Mark <kbd>M</kbd></button>
                         </div>
 
@@ -347,7 +347,11 @@
                             <button class="tbtn" id="callCamBtn" onclick="app.voice.toggleCam()"><svg class="i i-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2.5"/><path d="M16 10.5l5-3v9l-5-3"/></svg><span class="lbl-text">Camera</span></button>
                             <button class="tbtn tbtn-leave" onclick="app.voice.leave()" title="Leave the call (you stay in the session)"><span class="lbl-text">Leave call</span></button>
                         </div>
-                        <div class="call-note" id="callNote"></div>
+                        <div class="call-unlock hidden" id="callUnlock">
+                            <span>Your browser is blocking sound.</span>
+                            <button class="btn btn-signal btn-sm" onclick="app.voice.unlockSound()">Enable sound</button>
+                        </div>
+                        <div class="call-note"><span id="callNote"></span> <button type="button" class="text-btn" onclick="app.voice.copyDiagnostics()" title="Copies a short technical report you can paste into a message">Trouble? Copy call info</button></div>
                     </div>
                 </div>
 
@@ -416,7 +420,7 @@
                 </div>
                 <div class="form-group">
                     <label>Note</label>
-                    <textarea id="editNote" rows="3" placeholder="Marker note..."></textarea>
+                    <textarea id="editNote" rows="5" maxlength="8000" placeholder="Marker note..."></textarea>
                 </div>
                 <div id="editMusicMetadata" class="hidden">
                     <div class="form-group">
@@ -590,6 +594,36 @@
     </div>
 
     <script>
+        // Keep the browser console quiet for everyone except when debugging (add ?debug=1 to the address)
+        if (!/[?&]debug=1/.test(location.search)) { console.log = function () {}; }
+
+        // ---- Safety helpers: everything typed by a person is untrusted ----
+        function esc(v) {  // HTML-escape text before putting it inside markup
+            return String(v == null ? '' : v)
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+        function jsArg(v) {  // a value safe to use inside an inline onclick="fn(...)"
+            return esc(JSON.stringify(String(v == null ? '' : v)));
+        }
+        function safeColor(c, fallback) {  // only real hex colors may reach a style attribute
+            return (typeof c === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(c)) ? c : (fallback || '#4c9be8');
+        }
+        function slugId(v) {  // Firestore-safe id fragment (no slashes, quotes, etc.)
+            return String(v == null ? '' : v).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 40) || 'user';
+        }
+        function csvCell(v) {  // quoted CSV cell; neutralizes spreadsheet formulas (=, +, -, @)
+            let t = String(v == null ? '' : v);
+            if (/^[=+\-@\t\r]/.test(t)) t = "'" + t;
+            return '"' + t.replace(/"/g, '""') + '"';
+        }
+        const MAX_NOTE_WORDS = 1000;
+        function limitNote(text) {  // cap a note at 1000 words
+            const words = String(text || '').split(/\s+/).filter(Boolean);
+            if (words.length <= MAX_NOTE_WORDS) return { text: String(text || ''), truncated: false };
+            return { text: words.slice(0, MAX_NOTE_WORDS).join(' '), truncated: true };
+        }
+
         const app = {
             fps: 23.976,
             video: null,
@@ -1072,9 +1106,9 @@
                 if (recentSessions.length > 0) {
                     recentSessionsDiv.classList.remove('hidden');
                     listDiv.innerHTML = recentSessions.slice(0, 5).map(session => `
-                        <div class="recent-session-item" onclick="app.joinRecentSession('${session.id}')">
-                            <div class="recent-session-name">${session.name || 'Unnamed Session'}</div>
-                            <div class="recent-session-id">${session.id}</div>
+                        <div class="recent-session-item" onclick="app.joinRecentSession(${jsArg(session.id)})">
+                            <div class="recent-session-name">${esc(session.name || 'Unnamed Session')}</div>
+                            <div class="recent-session-id">${esc(session.id)}</div>
                         </div>
                     `).join('');
                 } else {
@@ -1955,15 +1989,15 @@
                     const isMe = p.id === this.myParticipantId;
                     const showControls = this.isHost && !isMe;
                     const hostBadge = p.isHost ? '<span class="p-badge">HOST</span>' : '';
-                    const perm = (key, label, on, tip) => `<button class="p-btn${on ? ' on' : ''}" onclick="app.togglePermission('${p.id}', '${key}')" title="${tip}" aria-pressed="${on ? 'true' : 'false'}">${label}</button>`;
-                    const initial = (p.name || '?').trim().charAt(0).toUpperCase();
+                    const perm = (key, label, on, tip) => `<button class="p-btn${on ? ' on' : ''}" onclick="app.togglePermission(${jsArg(p.id)}, '${key}')" title="${tip}" aria-pressed="${on ? 'true' : 'false'}">${label}</button>`;
+                    const initial = esc((p.name || '?').trim().charAt(0).toUpperCase());
 
                     return `
                         <div class="p-row">
                             <div class="p-main">
                                 <span class="p-avatar">${initial}</span>
                                 <div class="p-id">
-                                    <div class="p-name">${p.name}${isMe ? ' <span class="p-you">(you)</span>' : ''}${hostBadge}</div>
+                                    <div class="p-name">${esc(p.name)}${isMe ? ' <span class="p-you">(you)</span>' : ''}${hostBadge}</div>
                                     <div class="p-sub">
                                         ${p.canControl ? 'Controls' : 'No control'} &middot;
                                         ${p.canMark ? 'Can mark' : 'View only'} &middot;
@@ -1979,8 +2013,8 @@
                                     ${perm('chat', 'Chat', p.canChat, 'Toggle chat permission')}
                                     ${perm('copylink', 'Share', p.canCopyLink !== false, 'Toggle share-link permission')}
                                     <span class="p-sep"></span>
-                                    <button class="p-btn" onclick="app.makeHost('${p.id}')" title="Make this person the host">Make host</button>
-                                    <button class="p-btn p-danger" onclick="app.kickUser('${p.id}')" title="Remove from session">Remove</button>
+                                    <button class="p-btn" onclick="app.makeHost(${jsArg(p.id)})" title="Make this person the host">Make host</button>
+                                    <button class="p-btn p-danger" onclick="app.kickUser(${jsArg(p.id)})" title="Remove from session">Remove</button>
                                 </div>
                             ` : ''}
                         </div>
@@ -2220,7 +2254,8 @@
                 
                 // For iframe-based videos (Vimeo, Google Drive)
                 if (useIframe || videoUrl.includes('iframe') || videoUrl.includes('player.vimeo.com') || videoUrl.includes('preview')) {
-                    videoContainer.innerHTML = `<iframe id="videoFrame" src="${finalUrl}" width="100%" height="500" frameborder="0" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe><div class="timeline-markers" id="timelineMarkers"></div>`;
+                    if (!/^https:\/\//i.test(finalUrl)) { alert('Video links must start with https://'); return; }
+                    videoContainer.innerHTML = `<iframe id="videoFrame" src="${esc(finalUrl)}" width="100%" height="500" frameborder="0" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen></iframe><div class="timeline-markers" id="timelineMarkers"></div>`;
                     alert('Video loaded! Note: Vimeo and Google Drive videos have limited controls. Frame-by-frame navigation may not work. For full features, use a Dropbox link.');
                 } else {
                     // Direct video file
@@ -2417,11 +2452,11 @@
                         
                         // Pending/no timestamp = active; otherwise within 35s of newest heartbeat
                         if (lastSeenTime === null || (newestSeen - lastSeenTime) < 35000) {
-                            participants.push(data);
+                            participants.push(Object.assign({ id: doc.id }, data));
                         }
                     });
                     
-                    this.renderParticipants(participants);
+                    this.updateParticipantsPanel(participants);
                     console.log(`👥 Refreshed participants: ${participants.length} active`);
                 } catch (error) {
                     console.error('❌ Error refreshing participants:', error);
@@ -2894,7 +2929,13 @@
                     // Each viewer sees THEIR OWN name - that's what makes it forensic:
                     // any screen recording carries the recorder's identity.
                     const sessionLabel = this.sessionName || this.sessionId || '';
-                    wm.innerHTML = `${this.userName || 'Viewer'}<br><span style="font-size: 0.7em; font-weight: 400;">${sessionLabel}</span>`;
+                    wm.textContent = '';
+                    wm.appendChild(document.createTextNode(this.userName || 'Viewer'));
+                    wm.appendChild(document.createElement('br'));
+                    const wmSub = document.createElement('span');
+                    wmSub.style.cssText = 'font-size: 0.7em; font-weight: 400;';
+                    wmSub.textContent = sessionLabel;
+                    wm.appendChild(wmSub);
                     wm.classList.remove('hidden');
 
                     // Slow position drift (~every 30s) defeats static crop/blur removal
@@ -3489,7 +3530,9 @@
                     return;
                 }
                 
-                const note = document.getElementById('hitPointNote').value.trim();
+                const limited = limitNote(document.getElementById('hitPointNote').value.trim());
+                const note = limited.text;
+                if (limited.truncated) this.showMessage('Note trimmed to ' + MAX_NOTE_WORDS + ' words', true);
                 const time = this.video.currentTime;
                 const markerType = document.getElementById('markerType').value;
                 const deptSelect = document.getElementById('departmentSelect').value;
@@ -3517,7 +3560,7 @@
                 const markerColor = markerConfig ? markerConfig.color : deptConfig.color;
                 
                 const hitPoint = {
-                    id: `${this.userName}-${Date.now()}`, // Unique ID with username
+                    id: `${slugId(this.userName)}-${Date.now()}`, // Unique ID with username
                     time: time,
                     timecode: document.getElementById('timecode').textContent,
                     note: note || 'Unmarked marker',
@@ -3688,32 +3731,94 @@
                             }
                         }
                         
+                        const c = safeColor(color, '#4c9be8');
                         return `
-                            <div class="hit-point" data-id="${hp.id}" style="border-left-color: ${color};">
+                            <div class="hit-point" data-id="${esc(hp.id)}" style="border-left-color: ${c};">
                                 <div class="hit-point-header">
-                                    <span class="hit-point-time" style="color: ${color};">
-                                        <span class="marker-label" style="background: ${color}33;">${shortLabel}</span>
-                                        <span class="timecode-editable">${hp.timecode}</span>${metadataTag}
+                                    <span class="hit-point-time" style="color: ${c};">
+                                        <span class="marker-label" style="background: ${c}33;">${esc(shortLabel)}</span>
+                                        <span class="timecode-editable">${esc(hp.timecode)}</span>${metadataTag}
                                     </span>
                                     <div class="hit-point-actions">
-                                        <button class="icon-btn" onclick="app.jumpToHitPoint(${hp.time})" title="Jump">↩</button>
-                                        <button class="icon-btn" onclick="app.openEditModal('${hp.id}')" title="Edit">✎</button>
-                                        <button class="icon-btn" onclick="app.deleteHitPoint('${hp.id}')" title="Delete">×</button>
+                                        <button class="icon-btn" onclick="app.jumpToHitPoint(${Number(hp.time) || 0})" title="Jump">↩</button>
+                                        <button class="icon-btn" onclick="app.openEditModal(${jsArg(hp.id)})" title="Edit">✎</button>
+                                        <button class="icon-btn" onclick="app.deleteHitPoint(${jsArg(hp.id)})" title="Delete">×</button>
                                     </div>
                                 </div>
-                                <div class="hit-point-note">${hp.note}</div>
-                                <div class="hit-point-user">— ${hp.user || 'Unknown'} • ${deptConfig.name}</div>
+                                <div class="hit-point-note" data-note-id="${esc(hp.id)}">${esc(hp.note)}</div>
+                                <div class="hit-point-user">— ${esc(hp.user || 'Unknown')} • ${esc(deptConfig.name)}</div>
                             </div>
                         `;
                     }).join('');
                 }
                 
+                this.setupNoteCollapse();
+
                 this.updateTimelineMarkers();
                 
                 // Update custom timeline markers
                 if (this.updateCustomTimelineMarkers) {
                     this.updateCustomTimelineMarkers();
                 }
+            },
+
+            // ---- Long notes: show 3 lines, click to expand / collapse ----
+            expandedNotes: new Set(),
+
+            setupNoteCollapse() {
+                const list = document.getElementById('hitPointsList');
+                if (!list) return;
+                const notes = [...list.querySelectorAll('.hit-point-note')];
+                // Pass 1: measure every note at full height. (A clamped box does not report its
+                // hidden height in all browsers, so compare full height to three line-heights.)
+                notes.forEach(el => el.classList.remove('clamped'));
+                const longIds = new Set();
+                notes.forEach(el => {
+                    const cs = getComputedStyle(el);
+                    let lh = parseFloat(cs.lineHeight);
+                    if (!lh) lh = (parseFloat(cs.fontSize) || 13) * 1.4;
+                    if (el.getBoundingClientRect().height > lh * 3 + 2) longIds.add(el.dataset.noteId);
+                });
+                // Pass 2: apply collapse + toggle buttons
+                notes.forEach(el => {
+                    const id = el.dataset.noteId;
+                    const isLong = longIds.has(id);
+                    el.classList.toggle('is-long', isLong);
+                    if (!isLong) return;
+                    const open = this.expandedNotes.has(id);
+                    el.classList.toggle('clamped', !open);
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'note-toggle';
+                    btn.dataset.noteId = id;
+                    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+                    btn.textContent = open ? 'Show less' : 'Show more';
+                    el.after(btn);
+                });
+                if (!list.dataset.noteClicks) {
+                    list.dataset.noteClicks = '1';
+                    list.addEventListener('click', (e) => {
+                        const target = e.target.closest('.note-toggle, .hit-point-note.is-long');
+                        if (!target) return;
+                        if (window.getSelection && String(window.getSelection()).length > 0) return; // user is selecting text
+                        this.toggleNote(target.dataset.noteId);
+                    });
+                }
+            },
+
+            toggleNote(id) {
+                if (this.expandedNotes.has(id)) this.expandedNotes.delete(id); else this.expandedNotes.add(id);
+                const list = document.getElementById('hitPointsList');
+                if (!list) return;
+                const open = this.expandedNotes.has(id);
+                list.querySelectorAll('[data-note-id]').forEach(el => {
+                    if (el.dataset.noteId !== id) return;
+                    if (el.classList.contains('hit-point-note')) el.classList.toggle('clamped', !open);
+                    if (el.classList.contains('note-toggle')) {
+                        el.textContent = open ? 'Show less' : 'Show more';
+                        el.setAttribute('aria-expanded', open ? 'true' : 'false');
+                    }
+                });
             },
             
             jumpToHitPoint(time) {
@@ -3808,7 +3913,9 @@
                 console.log('✓ Found event to edit:', hitPoint);
                 
                 const newTimecode = document.getElementById('editTimecode').value.trim();
-                const newNote = document.getElementById('editNote').value.trim();
+                const limitedEdit = limitNote(document.getElementById('editNote').value.trim());
+                const newNote = limitedEdit.text;
+                if (limitedEdit.truncated) this.showMessage('Note trimmed to ' + MAX_NOTE_WORDS + ' words', true);
                 
                 // Validate timecode format
                 const parts = newTimecode.split(/[:;]/);
@@ -3896,13 +4003,13 @@
                     if (this.userRole === 'host' && !isCurrentUser) {
                         if (role === 'co-host') {
                             actions = `
-                                <button class="btn btn-secondary" style="padding: 4px 8px; font-size: 11px;" onclick="app.revokeCoHost('${user.user}')">Revoke Control</button>
-                                <button class="btn btn-danger" style="padding: 4px 8px; font-size: 11px;" onclick="app.kickUser('${user.user}')">Kick</button>
+                                <button class="btn btn-secondary" style="padding: 4px 8px; font-size: 11px;" onclick="app.revokeCoHost(${jsArg(user.user)})">Revoke Control</button>
+                                <button class="btn btn-danger" style="padding: 4px 8px; font-size: 11px;" onclick="app.kickUser(${jsArg(user.user)})">Kick</button>
                             `;
                         } else {
                             actions = `
-                                <button class="btn" style="padding: 4px 8px; font-size: 11px;" onclick="app.giveCoHost('${user.user}')">Give Control</button>
-                                <button class="btn btn-danger" style="padding: 4px 8px; font-size: 11px;" onclick="app.kickUser('${user.user}')">Kick</button>
+                                <button class="btn" style="padding: 4px 8px; font-size: 11px;" onclick="app.giveCoHost(${jsArg(user.user)})">Give Control</button>
+                                <button class="btn btn-danger" style="padding: 4px 8px; font-size: 11px;" onclick="app.kickUser(${jsArg(user.user)})">Kick</button>
                             `;
                         }
                     }
@@ -3912,7 +4019,7 @@
                             <div style="display: flex; justify-content: space-between; align-items: center;">
                                 <div>
                                     <div style="font-weight: bold; color: ${isCurrentUser ? '#0066cc' : '#e0e0e0'};">
-                                        ${user.user}${isCurrentUser ? ' (You)' : ''}
+                                        ${esc(user.user)}${isCurrentUser ? ' (You)' : ''}
                                     </div>
                                     <div style="font-size: 11px; color: #808080;">${roleLabel}</div>
                                 </div>
@@ -3958,11 +4065,6 @@
                 localStorage.setItem('film-spotter-users-' + this.sessionId, JSON.stringify(this.activeUsers));
             },
             
-            canControl() {
-                // Check if current user can control playback and mark events
-                if (this.allowAllControl) return true;
-                return this.userRole === 'host' || this.userRole === 'co-host';
-            },
             
             jumpToFrame(timecode) {
                 if (!timecode) {
@@ -4028,7 +4130,7 @@
                 }
                 
                 const chatMessage = {
-                    id: `${this.userName}-${Date.now()}`, // Unique ID with username prefix
+                    id: `${slugId(this.userName)}-${Date.now()}`, // Unique ID with username prefix
                     text: message,
                     timestamp: new Date().toISOString(), // Use ISO for better sorting
                     user: this.userName
@@ -4103,20 +4205,28 @@
             
             async refreshChat() {
                 const chatElement = document.getElementById('chatMessages');
-                chatElement.innerHTML = this.storage.chatMessages.map(msg => {
-                    const userColor = this.getUserColor(msg.user || 'Anonymous');
+                // Only redraw when something changed. (Redrawing every 2 seconds threw the
+                // scroll position to the bottom and cleared any text being selected.)
+                const msgs = this.storage.chatMessages;
+                const sig = msgs.length + ':' + (msgs.length ? msgs[msgs.length - 1].id : '');
+                if (sig === this._chatSig) return;
+                const wasAtBottom = chatElement.scrollTop + chatElement.clientHeight >= chatElement.scrollHeight - 40;
+                this._chatSig = sig;
+                chatElement.innerHTML = msgs.map(msg => {
+                    const userColor = safeColor(this.getUserColor(msg.user || 'Anonymous'), '#4c9be8');
                     return `
                         <div class="chat-message">
                             <div class="chat-header">
-                                <span class="chat-user" style="color: ${userColor}; font-weight: bold;">${msg.user || 'Anonymous'}</span>
-                                <span class="chat-timestamp">${msg.timestamp}</span>
+                                <span class="chat-user" style="color: ${userColor}; font-weight: bold;">${esc(msg.user || 'Anonymous')}</span>
+                                <span class="chat-timestamp">${esc(msg.timestamp)}</span>
                             </div>
-                            <div class="chat-text">${msg.text}</div>
+                            <div class="chat-text">${esc(msg.text)}</div>
                         </div>
                     `;
                 }).join('');
                 
-                chatElement.scrollTop = chatElement.scrollHeight;
+                if (wasAtBottom || sig !== this._chatSigPrev) chatElement.scrollTop = chatElement.scrollHeight;
+                this._chatSigPrev = sig;
             },
             
             switchTab(tabName) {
@@ -4281,8 +4391,8 @@
                             hp.timecode,
                             category,
                             usage,
-                            `"${hp.note.replace(/"/g, '""')}"`,
-                            hp.user || 'Unknown'
+                            csvCell(hp.note),
+                            csvCell(hp.user || 'Unknown')
                         ];
                     })
                 ].map(row => row.join(',')).join('\n');
@@ -4385,8 +4495,8 @@
                             hp.timecode,
                             category,
                             usage,
-                            `"${(hp.note || '').replace(/"/g, '""')}"`,
-                            hp.user || 'Unknown'
+                            csvCell(hp.note),
+                            csvCell(hp.user || 'Unknown')
                         ];
                     })
                 ].map(row => row.join(',')).join('\n');

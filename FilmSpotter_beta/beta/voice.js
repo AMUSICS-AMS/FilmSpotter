@@ -45,6 +45,7 @@
         roster: {},            // id -> { name, joinedAt, muted, cam }
         unsubs: [],
         heartbeat: null,
+        pendingLeave: null,
         audioCtx: null,
         analysers: {},         // id -> { analyser, data, speaking }
         levelTimer: null,
@@ -84,13 +85,26 @@
                 return;
             }
 
-            // Microphone: start muted. If it is blocked we still join as a listener.
+            this.setJoining(true);
+
+            // Unlock audio NOW, while we are still inside the click (Safari is strict about this).
+            // Never wait on it: a suspended context must not be able to stall joining.
+            try {
+                this.audioCtx = this.audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+                if (this.audioCtx.state === 'suspended') this.audioCtx.resume().catch(() => {});
+            } catch (e) { console.warn('AudioContext unavailable:', e); }
+
+            if (this.pendingLeave) { try { await this.pendingLeave; } catch (e) {} }
+
+            // Microphone: start muted. If it is blocked (or the prompt is ignored) we still join as a listener.
             this.listenOnly = false;
             try {
-                this.micStream = await navigator.mediaDevices.getUserMedia({
+                const gum = navigator.mediaDevices.getUserMedia({
                     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
                     video: false
                 });
+                const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('microphone prompt timed out')), 25000));
+                this.micStream = await Promise.race([gum, timeout]);
                 this.micTrack = this.micStream.getAudioTracks()[0];
                 this.micTrack.enabled = false;   // muted by default
             } catch (e) {
@@ -98,11 +112,6 @@
                 this.listenOnly = true;
                 this.toast('No microphone access. You joined as a listener.', true);
             }
-
-            try {
-                this.audioCtx = this.audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-                if (this.audioCtx.state === 'suspended') await this.audioCtx.resume();
-            } catch (e) { console.warn('AudioContext unavailable:', e); }
 
             this.muted = true;
             this.camOn = false;
@@ -123,6 +132,7 @@
             } catch (e) {
                 console.error('Could not announce in call:', e);
                 this.toast('Could not join voice. Check your connection.', true);
+                this.setJoining(false);
                 await this.leave(true);
                 return;
             }
@@ -131,8 +141,16 @@
             this.listenSignals();
             this.heartbeat = setInterval(() => this.beat(), HEARTBEAT_MS);
             this.levelTimer = setInterval(() => this.pollLevels(), 120);
+            this.setJoining(false);
             this.renderCallUI();
             if (this.micTrack) this.attachAnalyser(this.myId(), this.micStream);
+        },
+
+        setJoining(on) {
+            const b = this.el('callJoinBtn');
+            if (!b) return;
+            b.disabled = !!on;
+            b.textContent = on ? 'Joining...' : 'Join voice';
         },
 
         async leave(quiet) {
@@ -158,7 +176,11 @@
             this.roster = {};
 
             if (wasJoined && app.db && app.sessionId && this.myId()) {
-                try { await this.sessionRef().collection('voice').doc(this.myId()).delete(); } catch (e) {}
+                // Remember the cleanup so a quick re-join can wait for it (otherwise a late
+                // "I left" could erase the new "I joined").
+                this.pendingLeave = this.sessionRef().collection('voice').doc(this.myId()).delete().catch(() => {});
+                await this.pendingLeave;
+                this.pendingLeave = null;
             }
             this.renderCallUI();
             if (!quiet && wasJoined) this.toast('You left the call');
@@ -315,12 +337,12 @@
                         const a = document.createElement('audio');
                         a.autoplay = true;
                         a.setAttribute('playsinline', '');
-                        a.style.display = 'none';
+                        a.className = 'visually-hidden';
                         document.body.appendChild(a);
                         peer.audioEl = a;
                     }
                     peer.audioEl.srcObject = stream;
-                    peer.audioEl.play().catch(() => {});
+                    peer.audioEl.play().catch(() => { this.soundBlocked = true; this.renderCallUI(); });
                     this.attachAnalyser(remoteId, stream);
                 } else if (e.track.kind === 'video') {
                     peer.videoStream = new MediaStream([e.track]);
@@ -334,11 +356,18 @@
                 } else if (st === 'failed') {
                     this.retryPeer(remoteId);
                 }
+                this.renderCallUI();
             };
 
             // Give up on a connection that never completes (e.g. the other tab was closed)
             peer.timer = setTimeout(() => {
-                if (this.peers[remoteId] === peer && peer.pc.connectionState !== 'connected') this.retryPeer(remoteId);
+                if (this.peers[remoteId] === peer && peer.pc.connectionState !== 'connected') {
+                    const name = (this.roster[remoteId] && this.roster[remoteId].name) || 'someone';
+                    if (peer.retried || !peer.initiator) {
+                        this.toast("Couldn't connect to " + name + ". Try Chrome, or a different network. Use 'Copy call info' if it keeps happening.", true);
+                    }
+                    this.retryPeer(remoteId);
+                }
             }, CONNECT_TIMEOUT_MS);
             return peer;
         },
@@ -498,6 +527,45 @@
             });
         },
 
+        // Some browsers (Safari) block remote sound until the person clicks something.
+        async unlockSound() {
+            this.blurFocus();
+            try { if (this.audioCtx && this.audioCtx.state === 'suspended') await this.audioCtx.resume(); } catch (e) {}
+            Object.keys(this.peers).forEach(id => {
+                const a = this.peers[id].audioEl;
+                if (a) a.play().catch(() => {});
+            });
+            this.soundBlocked = false;
+            this.renderCallUI();
+        },
+
+        // Plain-text report the person can paste to whoever is helping. No audio, no names.
+        async copyDiagnostics() {
+            this.blurFocus();
+            const info = { when: new Date().toISOString(), browser: navigator.userAgent, secure: window.isSecureContext,
+                joined: this.joined, listenOnly: this.listenOnly, muted: this.muted, audioContext: this.audioCtx && this.audioCtx.state,
+                soundBlocked: !!this.soundBlocked, inCall: this.count(), peers: [] };
+            for (const id of Object.keys(this.peers)) {
+                const pc = this.peers[id].pc;
+                const row = { who: (this.roster[id] && this.roster[id].name) || '?', connection: pc.connectionState, ice: pc.iceConnectionState, signaling: pc.signalingState };
+                try {
+                    const stats = await pc.getStats();
+                    stats.forEach(r => {
+                        if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') {
+                            const l = stats.get(r.localCandidateId), rm = stats.get(r.remoteCandidateId);
+                            row.route = (l && l.candidateType) + ' -> ' + (rm && rm.candidateType);
+                        }
+                        if (r.type === 'inbound-rtp' && r.kind === 'audio') row.audioBytesIn = r.bytesReceived;
+                        if (r.type === 'outbound-rtp' && r.kind === 'audio') row.audioBytesOut = r.bytesSent;
+                    });
+                } catch (e) { row.statsError = String(e); }
+                info.peers.push(row);
+            }
+            const text = JSON.stringify(info, null, 2);
+            try { await navigator.clipboard.writeText(text); this.toast('Call info copied. Paste it into a message.'); }
+            catch (e) { window.prompt('Copy this call info:', text); }
+        },
+
         // ------------------------------------------------------------ UI
         blurFocus() { try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {} },
 
@@ -527,6 +595,8 @@
                 cam.disabled = blocked;
                 cam.title = blocked ? 'All ' + MAX_VIDEO + ' camera spots are taken' : (this.camOn ? 'Turn camera off' : 'Turn camera on');
             }
+            const unlock = this.el('callUnlock');
+            if (unlock) unlock.classList.toggle('hidden', !(this.joined && this.soundBlocked));
             const note = this.el('callNote');
             if (note) {
                 note.textContent = !this.videoAllowed()
@@ -568,6 +638,17 @@
                 const name = (r.name || 'Guest') + (mine ? ' (you)' : '');
                 if (nameEl.textContent !== name) nameEl.textContent = name;
                 el.querySelector('.tile-avatar').textContent = (r.name || '?').trim().charAt(0).toUpperCase();
+
+                // connection status for other people
+                const peerObj = this.peers[id];
+                const st = mine ? 'connected' : (peerObj ? peerObj.pc.connectionState : 'connecting');
+                const label = (st === 'connected') ? '' : (st === 'failed' || st === 'closed') ? "can't connect" : 'connecting...';
+                el.dataset.state = label ? 'pending' : 'ok';
+                let statEl = el.querySelector('.tile-status');
+                if (label) {
+                    if (!statEl) { statEl = document.createElement('div'); statEl.className = 'tile-status'; el.querySelector('.tile-bar').after(statEl); }
+                    statEl.textContent = label;
+                } else if (statEl) { statEl.remove(); }
 
                 const muted = mine ? this.muted : r.muted;
                 el.classList.toggle('is-muted', !!muted);

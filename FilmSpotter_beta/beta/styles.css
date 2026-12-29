@@ -14,7 +14,7 @@
     --text:      #e8ecf3;
     --text-2:    #b4bdcd;
     --muted:     #8590a5;
-    --dim:       #5d6779;
+    --dim:       #7a8599;
     --accent:    #4c9be8;
     --accent-2:  #2e67af;
     --accent-bg: rgba(76, 155, 232, 0.14);
@@ -536,3 +536,21 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border-radius
 .sidebar .tab-content { min-height: 240px; }
 
 .badge-dev { font-size: 10px; font-weight: 800; letter-spacing: .12em; color: #06150e; background: var(--ok); padding: 3px 8px; border-radius: 5px; }
+
+/* Long notes: 3 lines, click to expand ----------------------------------- */
+.tab-content .hit-point-note { white-space: pre-wrap; overflow-wrap: anywhere; }
+.tab-content .hit-point-note.clamped { display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.tab-content .hit-point-note.is-long { cursor: pointer; }
+.note-toggle, .text-btn { display: inline-block; margin-top: 4px; padding: 0; font: inherit; font-size: 11px; font-weight: 700; color: var(--accent); background: none; border: 0; cursor: pointer; }
+.note-toggle:hover, .text-btn:hover { text-decoration: underline; text-underline-offset: 3px; }
+.tab-content .hit-point-user { margin-top: 6px; }
+.visually-hidden { position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+.call-unlock { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; padding: 8px 10px; border-radius: 8px; font-size: 12px; background: var(--signal-bg); border: 1px solid rgba(245,184,61,.45); }
+.tile-status { padding: 2px 8px 4px; font-size: 10px; color: var(--signal); background: rgba(9,11,15,.85); }
+.call-tile.has-video .tile-status { position: absolute; top: 4px; left: 4px; padding: 2px 6px; border-radius: 5px; }
+.call-tile[data-state="pending"] { opacity: .8; }
+.call-note { line-height: 1.5; }
+
+/* Touch devices have no keyboard: hide the shortcut hints */
+@media (hover: none) and (pointer: coarse) { .kbd-row { display: none; } .tab-content .hit-point-actions { opacity: 1; } }
