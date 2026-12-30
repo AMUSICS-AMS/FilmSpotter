@@ -1,6 +1,6 @@
 # FilmSpotter Privacy Policy
 
-**Last Updated:** February 16, 2026
+**Last Updated:** December 30, 2026
 
 ## 1. Introduction
 
@@ -13,15 +13,27 @@ FilmSpotter ("we," "our," or "us") is committed to protecting your privacy. This
 - **Project Names:** Names you assign to your video projects
 - **Event Markers:** Timecoded notes, markers, and annotations you create
 - **Session IDs and Passwords:** Optional session passwords you create
+- **Chat Messages and Video Links:** Messages you send in a session, and the video link the host enters
+- **Pro Waiting List Email:** If you join the FilmSpotter Pro waiting list, the email address you enter
+- **Account Information (optional):** If you choose "Sign in with Google", Google gives us your name, email address, and profile photo, and a unique account ID. We use these only to show you who is signed in and to list the sessions you started in "My sessions". We never receive your Google password.
+- **Anonymous Identifier:** Even if you never sign in, the Service gives your browser a random anonymous ID so that the database can tell participants apart and keep sessions secure. It contains no personal information.
 
 ### 2.2 Information Automatically Collected
 - **Browser Information:** Browser type, version, and operating system
-- **Usage Data:** How you interact with the Service (features used, session duration)
+- **Usage Data:** How you interact with the Service (features used, session duration). We use Google Analytics for this, and Google may set cookies. You can block these cookies in your browser settings or with a browser extension.
 - **Session Data:** Temporary session identifiers stored in localStorage
 
-### 2.3 Information We DO NOT Collect
+### 2.3 Voice and Video Calls
+If you join a call in a session:
+- Your browser asks for permission before using your microphone or camera. You can decline and still join as a listener.
+- Your audio and video are sent directly to the other people in the call. They do not pass through our servers, and we do not record or store them.
+- To set up the connection, our database stores a short-lived call roster (your display name, whether you are muted, whether your camera is on) and temporary connection messages. Connection messages are deleted as soon as they are used. The roster entry is deleted when you leave the call or the session.
+- Setting up a direct connection reveals your network (IP) address to the other people in the call. It is also seen by the connection-helper (STUN) service we use, currently operated by Google, which helps browsers find a route to each other.
+- Do not join calls on a network where you do not want other participants to see your IP address.
+
+### 2.4 Information We DO NOT Collect
 - **Video Files:** We do NOT store, access, or process your video files
-- **Personal Identifiable Information:** We do not require email addresses, phone numbers, or real names
+- **Personal Identifiable Information:** We do not require accounts, phone numbers, or real names. An email address is collected only if you choose to join the Pro waiting list
 - **Payment Information:** Currently not collected (free tier)
 
 ## 3. How We Use Your Information
@@ -35,20 +47,23 @@ We use collected information to:
 
 ## 4. Data Storage
 
-### 4.1 Local Storage (Browser)
-- Event markers, session data, and user preferences are stored in your browser's localStorage
-- This data remains on your device and is NOT transmitted to our servers
+### 4.1 Session Data (Google Firebase)
+- Session details (session name, project name, video link, participant names and permissions), markers, notes, and chat messages are stored in Google Firebase so that participants can collaborate in real time
+- Session passwords are not stored in readable form; only a salted one-way hash is kept. The video link and password hash are kept in a private record that only the session's participants and its owner can read. Markers, notes, chat, and the participant list can likewise only be read by participants and the owner.
+- When a host ends a session, it is closed for everyone but its markers and chat are kept in the host's "My sessions" list so the host can export or reopen it. The free plan keeps the host's latest 5 sessions; when a sixth is ended, the oldest ended session and all of its data are deleted automatically. A host can also delete a session permanently at any time from "My sessions". You can ask us to delete a session at any time by emailing andrew@andrewmorgansmith.com.
+- Session links are hard to guess, but anyone with a session link can join. Do not put confidential information in session names, markers, or chat that you would not want other participants to see. We are working on stronger access controls
+
+### 4.2 Local Storage (Browser)
+- Preferences, recent sessions, and a local backup of markers are stored in your browser's localStorage
 - You can delete this data at any time by clearing your browser's localStorage
 
-### 4.2 Third-Party Storage
+### 4.3 Third-Party Storage
 - Video files are hosted by third-party services YOU choose (Dropbox, Vimeo, Google Drive, etc.)
 - We do not have access to these files
 - These services have their own privacy policies that govern how they handle your data
 
-### 4.3 Server Storage (Future)
-- If real-time collaboration features are implemented, event data may be stored on our servers
-- You will be explicitly notified and asked to consent before this feature is enabled
-- Server-stored data will be encrypted and accessible only to authorized session participants
+### 4.4 Pro Waiting List
+- If you join the FilmSpotter Pro waiting list, your email address is stored in Google Firebase and used only to tell you about FilmSpotter Pro. You can ask us to remove it at any time
 
 ## 5. Data Sharing and Disclosure
 
@@ -56,7 +71,7 @@ We use collected information to:
 We do not sell, trade, or rent your personal information to third parties.
 
 ### 5.2 We May Share Data With:
-- **Service Providers:** Third-party vendors who help us operate the Service (hosting, analytics, etc.)
+- **Service Providers:** Third-party vendors who help us operate the Service, including Google (Firebase and Google Analytics) and the connection-helper (STUN) service used for call setup, as described above.
 - **Legal Requirements:** If required by law, regulation, legal process, or governmental request
 - **Protection of Rights:** To protect our rights, property, or safety, or that of our users or others
 
@@ -68,9 +83,8 @@ We do not sell, trade, or rent your personal information to third parties.
 
 We implement reasonable security measures to protect your data, including:
 - HTTPS encryption for data transmission
-- Secure session IDs
+- Hard-to-guess session IDs
 - Optional password protection for sessions
-- Regular security audits
 
 However, no method of transmission over the Internet is 100% secure. We cannot guarantee absolute security.
 
@@ -80,14 +94,16 @@ However, no method of transmission over the Internet is 100% secure. We cannot g
 - Data stored in your browser's localStorage persists until you manually clear it
 - Clearing your browser data will permanently delete all local session information
 
-### 7.2 Server Data (If Implemented)
-- Session data will be retained for [X days/months] after last activity
+### 7.2 Server Data
+- Session data is retained until the host deletes it, or until it is automatically removed under the free plan's limit of 5 saved sessions. Free sessions with no activity for 120 days may be deleted automatically, together with their markers and chat, so please export anything you want to keep.
+- Account information from Google is kept for as long as you use the Service. You can sign out at any time, and you can ask us to delete your account data by emailing andrew@andrewmorgansmith.com.
 - You may request deletion of your data at any time
 
 ## 8. Your Rights and Choices
 
 ### 8.1 Access and Control
-- You can view all data stored in your browser's localStorage using browser developer tools
+- You can view the data stored in your browser's localStorage using browser developer tools
+- You can ask us to delete data stored on our servers
 - You can delete your data at any time by clearing localStorage
 - You can export your data using the export feature
 
@@ -104,7 +120,7 @@ FilmSpotter is intended for professional use by adults. We do not knowingly coll
 
 ## 10. International Users
 
-FilmSpotter is hosted in [Your Country]. If you access the Service from outside [Your Country], your data may be transferred to and processed in [Your Country]. By using the Service, you consent to this transfer.
+FilmSpotter is hosted in the United States. If you access the Service from outside the United States, your data may be transferred to and processed in the United States. By using the Service, you consent to this transfer.
 
 ## 11. Third-Party Links and Services
 
@@ -126,7 +142,7 @@ If you are a California resident, you have the right to:
 - Request deletion of your personal information
 - Opt-out of the sale of your personal information (we do not sell personal information)
 
-To exercise these rights, contact us at [Your Email Address].
+To exercise these rights, contact us at andrew@andrewmorgansmith.com.
 
 ## 14. European Users (GDPR)
 
@@ -138,14 +154,14 @@ If you are in the European Economic Area, you have rights under the General Data
 - **Right to Data Portability:** Receive your data in a portable format
 - **Right to Object:** Object to certain types of processing
 
-To exercise these rights, contact us at [Your Email Address].
+To exercise these rights, contact us at andrew@andrewmorgansmith.com.
 
 ## 15. Contact Us
 
 For questions or concerns about this Privacy Policy, contact us at:
 
-**Email:** [Your Email Address]  
-**Website:** [Your Website]
+**Email:** andrew@andrewmorgansmith.com  
+**Website:** https://filmspotter.io
 
 ## 16. Data Breach Notification
 

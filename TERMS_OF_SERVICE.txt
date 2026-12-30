@@ -1,6 +1,6 @@
 # FilmSpotter Terms of Service
 
-**Last Updated:** February 16, 2026
+**Last Updated:** December 30, 2026
 
 ## 1. Acceptance of Terms
 
@@ -11,12 +11,26 @@ By accessing or using FilmSpotter ("Service"), you agree to be bound by these Te
 FilmSpotter is a web-based collaborative video review tool designed for film and television post-production professionals. The Service allows users to:
 - Mark timecoded events in video files
 - Collaborate with team members in real-time
-- Export event lists in multiple formats (CSV, JSON, EDL)
+- Export event lists (CSV today; other formats may be added)
+- Talk with other participants by optional voice and video call
 - Organize markers by department (Music, Sound, VFX, Edit, Color)
+
+### 2.1 Voice and Video Calls
+FilmSpotter sessions can include optional voice and video calls between participants.
+- Calls are optional. You choose whether to join, whether to unmute, and whether to turn on your camera. You join muted with your camera off.
+- Calls are sent directly between participants' browsers (peer-to-peer). FilmSpotter does not record, store, or listen to calls.
+- Participants can see and hear anything you transmit while your microphone or camera is on. You are responsible for what you say and show.
+- You may not record, capture, or redistribute another participant's audio or video without their consent. Laws on recording conversations vary by location, and you are responsible for following them.
+- Call quality depends on your network, device, and browser. We do not guarantee that calls will connect or be free of echo, delay, or interruption. Using headphones is recommended.
+- Calls are limited in size (currently up to 8 people on voice, and up to 5 cameras at a time). These limits may change.
+
+### 2.2 Viewer Watermarking
+Session hosts may turn on viewer watermarking. When it is on, each participant's display name and the session title appear over the picture they are watching so that screen recordings can be traced to a viewer. By joining a session with watermarking on, you agree to this. Watermarking is a deterrent only; it does not prevent copying.
 
 ## 3. User Accounts and Responsibilities
 
 ### 3.1 Account Security
+- Signing in is optional and is done with your Google account; you are responsible for keeping that account secure
 - You are responsible for maintaining the confidentiality of session IDs and passwords
 - You are responsible for all activities that occur under your account
 - You must notify us immediately of any unauthorized use of your account
@@ -37,7 +51,7 @@ You agree NOT to:
 - You are solely responsible for ensuring you have the rights to use and share any content
 
 ### 4.2 Our Intellectual Property
-- FilmSpotter and its original content, features, and functionality are owned by [Your Company Name]
+- FilmSpotter and its original content, features, and functionality are owned by Andrew Morgan Smith Music
 - The Service is protected by copyright, trademark, and other laws
 - You may not copy, modify, distribute, sell, or lease any part of our Service without explicit permission
 
@@ -47,19 +61,19 @@ FilmSpotter integrates with third-party services (Dropbox, Vimeo, Google Drive, 
 
 ## 6. Data Storage and Privacy
 
-### 6.1 Local Storage
-- Event markers and session data are stored locally in your browser's localStorage
-- We do not have access to data stored in your browser's localStorage
-- Clearing your browser data will delete your local session information
+### 6.1 Session Data
+- Session data (session name, project name, video link, participant names and permissions, markers, notes, and chat messages) is stored in Google Firebase so that participants can collaborate in real time
+- Your browser's local storage is also used for preferences and recent sessions
+- When a host ends a session it is closed for everyone, but its markers and chat remain saved in the host's "My sessions" list until the host deletes them. The free plan keeps only the host's latest 5 sessions; older ended sessions are deleted automatically, and free sessions with no activity for 120 days may be deleted. Back up anything you need by exporting your markers
+- Session links are hard to guess, but anyone with a session link can join. Do not put confidential information in session names, markers, or chat that you would not want other participants to see. We are working on stronger access controls
 
 ### 6.2 Video Files
 - FilmSpotter does NOT host or store your video files
 - Videos are streamed directly from your chosen hosting service (Dropbox, Vimeo, etc.)
 - We never have access to your actual video files
 
-### 6.3 Future Features
-- If real-time collaboration features are implemented, event data may be stored on our servers
-- You will be notified and asked to consent before any such features are enabled
+### 6.3 Pro Waiting List
+- If you join the FilmSpotter Pro waiting list, we collect the email address you enter and use it only to tell you about FilmSpotter Pro. You can ask us to remove it at any time
 
 ## 7. Disclaimers and Limitations of Liability
 
@@ -90,7 +104,7 @@ You agree to indemnify and hold harmless FilmSpotter and its affiliates from any
 ## 9. Termination
 
 ### 9.1 By You
-You may stop using the Service at any time. Clear your browser data to remove all local session information.
+You may stop using the Service at any time. Hosts can end a session to delete its data, and you can clear your browser data to remove local information.
 
 ### 9.2 By Us
 We reserve the right to suspend or terminate your access to the Service at any time, with or without cause, with or without notice.
@@ -101,12 +115,12 @@ We reserve the right to modify these Terms at any time. We will notify users of 
 
 ## 11. Governing Law
 
-These Terms shall be governed by and construed in accordance with the laws of [Your State/Country], without regard to its conflict of law provisions.
+These Terms shall be governed by and construed in accordance with the laws of the United States, without regard to its conflict of law provisions.
 
 ## 12. Contact
 
 For questions about these Terms, contact us at:
-[Your Email Address]
+andrew@andrewmorgansmith.com
 
 ## 13. Severability
 
