@@ -173,7 +173,10 @@
                                 <span class="switch"></span>
                                 <span class="switch-text"><b>Require a password to join</b><small>Guests must enter it before they can see the session.</small></span>
                             </label>
-                            <input type="password" id="sessionPassword" placeholder="Enter session password" class="hidden" style="margin: 0 0 10px; width: 100%;">
+                            <div id="sessionPasswordRow" class="pw-row hidden">
+                                <input type="password" id="sessionPassword" placeholder="Enter session password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true">
+                                <button type="button" class="btn btn-secondary btn-sm" id="sessionPasswordShow" onclick="app.toggleShowPassword()">Show</button>
+                            </div>
 
                             <label class="switch-row">
                                 <input type="checkbox" id="allowAllControl">
@@ -245,8 +248,8 @@
                                     <svg class="i i-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>
                                     <input type="range" id="volumeControl" min="0" max="100" value="100" onchange="app.setVolume(this.value)">
                                 </div>
-                                <button class="tbtn" onclick="app.toggleDecouple()" id="decoupleBtn" title="Unsync: watch on your own. Markers and chat still sync.">
-                                    <svg class="i i-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.1 0l2.4-2.4a5 5 0 0 0-7.1-7.1L11.2 4.7M14 11a5 5 0 0 0-7.1 0l-2.4 2.4a5 5 0 0 0 7.1 7.1l1.2-1.2"/></svg><span class="lbl-text">Sync</span>
+                                <button class="tbtn sync-on" onclick="app.toggleDecouple()" id="decoupleBtn" title="Unsync: watch on your own. Markers and chat still sync.">
+                                    <svg class="i i-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.1 0l2.4-2.4a5 5 0 0 0-7.1-7.1L11.2 4.7M14 11a5 5 0 0 0-7.1 0l-2.4 2.4a5 5 0 0 0 7.1 7.1l1.2-1.2"/></svg><span class="lbl-text">Synced</span>
                                 </button>
                                 <button class="tbtn" onclick="app.toggleTcOverlay()" id="tcOverlayBtn" title="Toggle timecode overlay on video"><span class="mono">TC</span></button>
                                 <button class="tbtn" onclick="app.toggleFullscreen()" title="Fullscreen"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
@@ -346,7 +349,7 @@
             <div class="sidebar" style="display: none;">
                 <div class="call-card" id="callCard">
                     <div class="call-head">
-                        <div class="call-title"><svg class="i i-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>Voice &amp; video</span><span class="call-count" id="callCount"></span></div>
+                        <div class="call-title"><svg class="i i-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>Video &amp; Voice</span><span class="call-count" id="callCount"></span></div>
                         <button class="btn btn-secondary btn-sm" id="callJoinBtn" onclick="app.voice.join()" title="Talk with everyone in this session. You join muted.">Join voice</button>
                     </div>
                     <div class="call-body hidden" id="callBody">
@@ -416,6 +419,21 @@
     </div>
     
     <!-- Edit Event Modal -->
+    <div id="joinPasswordModal" class="modal hidden">
+        <div class="modal-content" style="max-width:420px">
+            <div class="modal-header"><h3>Password required</h3></div>
+            <div class="modal-body">
+                <p style="margin:0 0 12px;color:var(--text-2);font-size:13.5px"><b id="joinPasswordSession"></b> is password protected. Ask the host for the password.</p>
+                <input type="password" id="joinPasswordInput" placeholder="Session password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" style="width:100%">
+                <div class="pw-error" id="joinPasswordError"></div>
+                <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+                    <button class="btn btn-secondary" id="joinPasswordCancel">Cancel</button>
+                    <button class="btn btn-primary" id="joinPasswordOk">Join session</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div id="mySessionsModal" class="modal hidden" onclick="if(event.target===this)FSAuth.closeMySessions()">
         <div class="modal-content" style="max-width:640px">
             <div class="modal-header">

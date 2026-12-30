@@ -287,12 +287,32 @@ const app = {
             if (d.hasPassword) {
                 chk('enablePassword', true);
                 const pf = document.getElementById('sessionPassword');
-                if (pf) { pf.classList.remove('hidden'); pf.value = ''; pf.placeholder = 'Keep current password (type a new one to change it)'; }
+                const pr = document.getElementById('sessionPasswordRow'); if (pr) pr.classList.remove('hidden');
+                if (pf) { pf.value = ''; pf.placeholder = 'Keep current password (type a new one to change it)'; }
             }
             history.replaceState(null, '', location.pathname);
             this.showMessage('Session loaded. Check the details and press Enter session.');
         } catch (e) { console.error('resume failed', e); this.showMessage('Could not open that session', true); }
     },
+
+    /** In-page password window (browser pop-ups are unreliable, especially in Safari). Resolves to the text, or null if cancelled. */
+    askPassword(sessionName, errorText) {
+        return new Promise((resolve) => {
+            const m = document.getElementById('joinPasswordModal'), input = document.getElementById('joinPasswordInput'), err = document.getElementById('joinPasswordError');
+            document.getElementById('joinPasswordSession').textContent = sessionName || 'this session';
+            err.textContent = errorText || '';
+            input.value = ''; m.classList.remove('hidden');
+            setTimeout(() => input.focus(), 50);
+            const done = (val) => {
+                document.getElementById('joinPasswordOk').onclick = null; document.getElementById('joinPasswordCancel').onclick = null; input.onkeydown = null;
+                resolve(val);
+            };
+            document.getElementById('joinPasswordOk').onclick = () => { if (!input.value.trim()) { err.textContent = 'Type the password first.'; return; } err.textContent = 'Checking…'; done(input.value.trim()); };
+            document.getElementById('joinPasswordCancel').onclick = () => { m.classList.add('hidden'); done(null); };
+            input.onkeydown = (e) => { if (e.key === 'Enter') document.getElementById('joinPasswordOk').click(); if (e.key === 'Escape') document.getElementById('joinPasswordCancel').click(); };
+        });
+    },
+    closePasswordModal() { document.getElementById('joinPasswordModal').classList.add('hidden'); },
 
     /** Passwords are never stored or sent in the clear: SHA-256 of salt + password. */
     async hashPassword(salt, password) {
@@ -350,25 +370,34 @@ const app = {
         
         // Look at the public part of the session, ask for the password if it has one, then JOIN.
         // The database itself checks the password proof; only participants can read markers, chat and the video link.
+        // A wrong password keeps the window open with a message, so you can simply try again.
+        let joined = false, errorText = '';
         try {
-            const doc = await this.db.collection('sessions').doc(this.sessionId).get();
-            if (!doc.exists) { alert('This session was not found. Check the link with the host.'); return; }
-            const data = doc.data();
-            if (data.endedAt) { alert('This session has ended.'); return; }
-            this.joinProof = null;
-            if (data.hasPassword) {
-                const entered = prompt('This session is password protected. Enter password:');
-                if (entered === null) return;
-                this.joinProof = await this.hashPassword(data.pwSalt || '', entered);
+            while (!joined) {
+                const doc = await this.db.collection('sessions').doc(this.sessionId).get();   // fresh each time: the host may have changed it
+                if (!doc.exists) { this.closePasswordModal(); alert('This session was not found. Check the link with the host.'); return; }
+                const data = doc.data();
+                if (data.endedAt) { this.closePasswordModal(); alert('This session has ended.'); return; }
+                this.joinProof = null;
+                if (data.hasPassword) {
+                    const entered = await this.askPassword(data.sessionName, errorText);
+                    if (entered === null) return;
+                    this.joinProof = await this.hashPassword(data.pwSalt || '', entered);
+                }
+                joined = await this.registerParticipant();
+                if (!joined) {
+                    const code = this.lastJoinError && this.lastJoinError.code;
+                    if (!data.hasPassword) { alert('Could not join this session. Please try again.'); return; }
+                    errorText = (code === 'permission-denied')
+                        ? 'That password is not correct. Check it with the host and try again.'
+                        : 'Could not reach the session. Check your connection and try again.';
+                }
             }
+            this.closePasswordModal();
         } catch (error) {
             console.error('Error opening session:', error);
+            this.closePasswordModal();
             alert('Could not open this session. Please try again.');
-            return;
-        }
-        const joined = await this.registerParticipant();
-        if (!joined) {
-            alert(this.joinProof ? 'Incorrect password, or the session is closed. Access denied.' : 'Could not join this session.');
             return;
         }
         
@@ -1106,25 +1135,15 @@ const app = {
     },
     
     async syncToFirebase() {
-        if (!this.db || !this.sessionId) return;
-        
+        // Called whenever markers/chat are saved. It must NEVER publish playback: playback is published only by
+        // syncPlaybackState(), which respects "unsynced" and permissions. (Publishing it here let an unsynced
+        // viewer's position drag everyone else around, and fight the host's pause.)
+        if (!this.db || !this.sessionId || !this.isHost) return;
         try {
-            const sessionRef = this.db.collection('sessions').doc(this.sessionId);
-            
-            // Only sync playback state and offset at session level
-            // Markers and chat are handled via subcollections
-            await sessionRef.set({
-                playbackState: {
-                    isPlaying: !this.video.paused,
-                    currentTime: this.video.currentTime,
-                    updatedBy: this.userName,
-                    timestamp: Date.now()
-                },
+            await this.db.collection('sessions').doc(this.sessionId).set({
                 timecodeOffset: this.timecodeOffset,
                 lastUpdated: firebase.firestore.FieldValue.serverTimestamp()
             }, { merge: true });
-            
-            console.log(`✅ Synced playback state to Firebase`);
         } catch (error) {
             console.error('❌ Firebase sync error:', error);
         }
@@ -1219,7 +1238,13 @@ const app = {
                 }
                 
                 // Sync playback state (only if video is loaded)
-                if (!this.decoupled && data.playbackState && data.playbackState.updatedBy !== this.userName && this.video && this.video.readyState >= 2) {
+                const ps0 = data.playbackState;
+                const isFreshState = !!ps0 && ps0.timestamp !== this._lastPlaybackStamp;   // the same state arriving again (any other field changed) is not news
+                if (!this.decoupled && ps0 && ps0.updatedBy !== this.userName && isFreshState && this.video && this.video.readyState >= 2) {
+                    this._lastPlaybackStamp = ps0.timestamp;
+                    this.logPlay('apply', ps0);
+                    // a newer instruction replaces any catch-up still running from an older one
+                    clearInterval(this._catchUp); clearTimeout(this._catchUpSafety);
                     const timeDiff = Math.abs(this.video.currentTime - data.playbackState.currentTime);
                     
                     // Always sync position when paused (critical for frame-accurate stops and nudges)
@@ -1240,7 +1265,7 @@ const app = {
                             console.log(`⏩ Catching up: ${timeDiff.toFixed(2)}s behind target ${data.playbackState.currentTime.toFixed(3)}s`);
                             
                             // Set up a check to pause when caught up
-                            const checkCatchUp = setInterval(() => {
+                            const checkCatchUp = this._catchUp = setInterval(() => {
                                 const currentDiff = data.playbackState.currentTime - this.video.currentTime;
                                 if (currentDiff <= 0.1 || this.video.currentTime >= data.playbackState.currentTime) {
                                     // Caught up! Now pause
@@ -1252,7 +1277,7 @@ const app = {
                             }, 100);
                             
                             // Safety: force pause after 5 seconds even if not caught up
-                            setTimeout(() => {
+                            this._catchUpSafety = setTimeout(() => {
                                 clearInterval(checkCatchUp);
                                 if (!this.video.paused) {
                                     this.video.pause();
@@ -1599,7 +1624,7 @@ const app = {
             try {
                 const sessionName = document.getElementById('sessionNameInput').value.trim();
                 const passwordEnabled = document.getElementById('enablePassword').checked;
-                const password = passwordEnabled ? document.getElementById('sessionPassword').value : null;
+                const password = passwordEnabled ? document.getElementById('sessionPassword').value.trim() : null;
                 const allowAllControl = document.getElementById('allowAllControl').checked;
                 const watermarkEnabled = document.getElementById('enableWatermark').checked;
                 const allowDecouple = document.getElementById('allowDecouple').checked;
@@ -1917,11 +1942,13 @@ const app = {
             console.log(`✅ Registered as participant: ${this.userName} (${participantId})`);
         } catch (error) {
             console.error('❌ Error registering participant:', error);
+            this.lastJoinError = error;
             return false;
         }
         // We are in: from now on the live listeners may start.
         this.listenersAllowed = true;
         if (this.unsubscribeListeners.length === 0) this.setupFirebaseListeners();
+        if (this.voice && this.voice.watchCall) this.voice.watchCall();
         return true;
     },
     
@@ -2255,9 +2282,11 @@ const app = {
         const canUse = this.allowDecouple || this.isHost;
         if (btn) {
             btn.classList.toggle('hidden', !canUse && !this.decoupled);
-            btn.classList.toggle('active', this.decoupled);
+            // Yellow = in sync with the session. Blue (same blue as the play button) = watching on your own.
+            btn.classList.toggle('sync-on', !this.decoupled);
+            btn.classList.toggle('sync-off', this.decoupled);
             const label = btn.querySelector('.lbl-text');
-            if (label) label.textContent = this.decoupled ? 'Unsynced' : 'Sync';
+            if (label) label.textContent = this.decoupled ? 'Unsynced' : 'Synced';
             btn.title = this.decoupled ? 'Resync to the session' : 'Unsync: watch on your own. Markers and chat still sync.';
         }
         if (banner) banner.classList.toggle('hidden', !this.decoupled);
@@ -2311,19 +2340,22 @@ const app = {
         }
     },
 
+    /** Small rolling record of playback instructions sent/received, included in "Copy call info". */
+    logPlay(kind, ps) {
+        this.playLog = this.playLog || [];
+        this.playLog.push({ t: new Date().toISOString().slice(11, 23), kind, by: ps && ps.updatedBy, at: ps && Math.round(ps.currentTime * 100) / 100, playing: ps && ps.isPlaying, me: this.userName, unsynced: !!this.decoupled });
+        if (this.playLog.length > 40) this.playLog.shift();
+    },
+
     async syncPlaybackState() {
-        if (this.decoupled) return; // Unsynced: don't broadcast my playback
+        if (this.decoupled) { this.logPlay('not-sent (unsynced)', { updatedBy: this.userName, currentTime: this.video && this.video.currentTime, isPlaying: this.video && !this.video.paused }); return; } // Unsynced: don't broadcast my playback
         if (!this.db || !this.sessionId) return;
         
         try {
-            await this.db.collection('sessions').doc(this.sessionId).set({
-                playbackState: {
-                    isPlaying: !this.video.paused,
-                    currentTime: this.video.currentTime,
-                    updatedBy: this.userName,
-                    timestamp: Date.now()
-                }
-            }, { merge: true });
+            const state = { isPlaying: !this.video.paused, currentTime: this.video.currentTime, updatedBy: this.userName, timestamp: Date.now() };
+            this._lastPlaybackStamp = state.timestamp;   // my own instruction is never re-applied to me
+            this.logPlay('sent', state);
+            await this.db.collection('sessions').doc(this.sessionId).set({ playbackState: state }, { merge: true });
         } catch (error) {
             console.error('❌ Error syncing playback:', error);
         }
@@ -3457,13 +3489,15 @@ const app = {
     
     togglePasswordField() {
         const checkbox = document.getElementById('enablePassword');
-        const passwordField = document.getElementById('sessionPassword');
-        
-        if (checkbox.checked) {
-            passwordField.classList.remove('hidden');
-        } else {
-            passwordField.classList.add('hidden');
-        }
+        const row = document.getElementById('sessionPasswordRow');
+        if (row) row.classList.toggle('hidden', !checkbox.checked);
+    },
+    
+    toggleShowPassword() {
+        const f = document.getElementById('sessionPassword'), b = document.getElementById('sessionPasswordShow');
+        const show = f.type === 'password';
+        f.type = show ? 'text' : 'password';
+        b.textContent = show ? 'Hide' : 'Show';
     },
     
     toggleParticipantsPanel() {
@@ -3798,7 +3832,7 @@ const app = {
             document.getElementById('projectNameInput').value = '';
             document.getElementById('sessionPassword').value = '';
             document.getElementById('enablePassword').checked = false;
-            document.getElementById('sessionPassword').classList.add('hidden');
+            document.getElementById('sessionPasswordRow').classList.add('hidden');
             document.getElementById('timecodeOffset').value = '';
             
             // Reset timecode offset

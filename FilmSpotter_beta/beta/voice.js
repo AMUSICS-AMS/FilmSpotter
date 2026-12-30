@@ -51,6 +51,32 @@
         levelTimer: null,
         tiles: {},             // id -> { el, videoEl }
 
+        // ------------------------------------------------------------ call awareness (before you join)
+        liveCount: 0,
+        _announcedLive: false,
+        _watchUnsub: null,
+
+        /** Quietly count who is in the call, even if I have not joined, so nobody misses that a call is going. */
+        watchCall() {
+            if (this._watchUnsub || !app.db || !app.sessionId) return;
+            this._watchUnsub = this.sessionRef().collection('voice').onSnapshot(snap => {
+                const toMs = t => (t && typeof t.toMillis === 'function') ? t.toMillis() : null;
+                const docs = []; snap.forEach(d => docs.push(d.data()));
+                let newest = 0; docs.forEach(d => { const t = toMs(d.ts); if (t && t > newest) newest = t; });
+                const n = docs.filter(d => { const t = toMs(d.ts); return t === null || newest - t <= STALE_MS; }).length;
+                const before = this.liveCount;
+                this.liveCount = n;
+                if (!this.joined) {
+                    if (n > 0 && !this._announcedLive) {
+                        this._announcedLive = true;
+                        this.toast('Voice chat is live (' + n + ' in the call). Press "Join call" in the sidebar to talk. You join muted.');
+                    }
+                    if (n === 0) this._announcedLive = false;
+                    if (n !== before) this.renderCallUI();
+                }
+            }, () => {});
+        },
+
         // ------------------------------------------------------------ helpers
         sessionRef() { return app.db.collection('sessions').doc(app.sessionId); },
         myId() { return app.myParticipantId; },
@@ -100,7 +126,7 @@
             this.listenOnly = false;
             try {
                 const gum = navigator.mediaDevices.getUserMedia({
-                    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+                    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
                     video: false
                 });
                 const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error('microphone prompt timed out')), 25000));
@@ -146,11 +172,13 @@
             if (this.micTrack) this.attachAnalyser(this.myId(), this.micStream);
         },
 
+        joinLabel() { return this.liveCount > 0 ? 'Join call (' + this.liveCount + ')' : 'Join voice'; },
+
         setJoining(on) {
             const b = this.el('callJoinBtn');
             if (!b) return;
             b.disabled = !!on;
-            b.textContent = on ? 'Joining...' : 'Join voice';
+            b.textContent = on ? 'Joining...' : this.joinLabel();
         },
 
         async leave(quiet) {
@@ -215,12 +243,16 @@
                         joinedAt: d.data.joinedAt || 0,
                         muted: d.data.muted !== false,
                         cam: !!d.data.cam,
-                        camAt: d.data.camAt || 0
+                        camAt: d.data.camAt || 0,
+                        hostMuted: !!d.data.hostMuted,
+                        hostCamOff: !!d.data.hostCamOff,
+                        hostRemoved: !!d.data.hostRemoved
                     };
                 });
                 // I am always in my own roster, even before the first snapshot includes me
                 if (!next[this.myId()]) next[this.myId()] = { name: app.userName, joinedAt: this.joinedAt, muted: this.muted, cam: this.camOn, camAt: this.camAt || 0 };
                 this.roster = next;
+                if (this.applyHostActions()) return;
 
                 // Drop connections to people who left
                 Object.keys(this.peers).forEach(id => { if (!next[id]) this.closePeer(id); });
@@ -237,6 +269,52 @@
         },
 
         count() { return this.liveRosterIds().length; },
+
+        // ------------------------------------------------------------ host controls
+        /** Do what the host asked for me, and honour it for everyone else too. Returns true if I was removed. */
+        applyHostActions() {
+            const me = this.roster[this.myId()] || {};
+            if (me.hostRemoved) {
+                this.toast('The host removed you from the call.', true);
+                this.leave(true);
+                return true;
+            }
+            if (me.hostMuted) {
+                if (!this._hostMutedMe) this.toast('The host muted your microphone.', true);
+                if (!this.muted || (this.micTrack && this.micTrack.enabled)) {
+                    this.muted = true;
+                    if (this.micTrack) this.micTrack.enabled = false;
+                    this.setMyState({ muted: true });
+                }
+            }
+            this._hostMutedMe = !!me.hostMuted;
+            if (me.hostCamOff) {
+                if (!this._hostCamOffMe) this.toast('The host turned your camera off.', true);
+                if (this.camOn) this.stopCamera();
+            }
+            this._hostCamOffMe = !!me.hostCamOff;
+            // Everyone else's browser also silences a host-muted person, so it holds even if their own page misbehaves.
+            Object.keys(this.peers).forEach(id => {
+                const r = this.roster[id], el = this.peers[id].audioEl;
+                if (el) el.muted = !!(r && r.hostMuted);
+            });
+            return false;
+        },
+
+        async hostAct(id, patch) {
+            if (!app.isHost) return;
+            try { await this.sessionRef().collection('voice').doc(id).update(patch); }
+            catch (e) { console.warn('Host action failed:', e); this.toast('Could not do that. Try again.', true); }
+        },
+        hostToggleMute(id) { const r = this.roster[id]; if (r) this.hostAct(id, { hostMuted: !r.hostMuted }); },
+        hostToggleCam(id) { const r = this.roster[id]; if (r) this.hostAct(id, { hostCamOff: !r.hostCamOff }); },
+        async hostRemove(id) {
+            const r = this.roster[id]; if (!r) return;
+            if (!confirm('Remove ' + (r.name || 'this person') + ' from the call? They stay in the session and can rejoin the call.')) return;
+            await this.hostAct(id, { hostRemoved: true });
+            setTimeout(() => { this.sessionRef().collection('voice').doc(id).delete().catch(() => {}); }, 4000);   // tidy up if their page did not
+        },
+
 
         // Camera seats: people with a camera on, oldest first.
         camOrder() {
@@ -381,6 +459,7 @@
                 if (kind === 'audio') {
                     peer.audioSender = t.sender;
                     if (this.micTrack) t.sender.replaceTrack(this.micTrack).catch(() => {});
+                    this.tuneAudioSender(t.sender);
                 } else if (kind === 'video') {
                     peer.videoSender = t.sender;
                     if (this.camTrack) t.sender.replaceTrack(this.camTrack).then(() => this.limitBitrate(t.sender)).catch(() => {});
@@ -426,6 +505,18 @@
             this.renderCallUI();
         },
 
+        // Voice gets a steady 64 kbps and priority over camera video, so a busy connection squeezes the pictures, not the voice.
+        tuneAudioSender(sender) {
+            try {
+                const p = sender.getParameters();
+                if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+                p.encodings[0].maxBitrate = 64000;
+                p.encodings[0].priority = 'high';
+                p.encodings[0].networkPriority = 'high';
+                sender.setParameters(p).catch(() => {});
+            } catch (e) {}
+        },
+
         limitBitrate(sender) {
             try {
                 const p = sender.getParameters();
@@ -449,6 +540,10 @@
                 this.toast('No microphone available. You are a listener.', true);
                 return;
             }
+            if (this.muted && (this.roster[this.myId()] || {}).hostMuted) {
+                this.toast('The host has muted your microphone.', true);
+                return;
+            }
             this.muted = !this.muted;
             this.micTrack.enabled = !this.muted;
             this.setMyState({ muted: this.muted });
@@ -459,6 +554,10 @@
             this.blurFocus();
             if (!this.joined) return;
             if (this.camOn) { this.stopCamera(); return; }
+            if ((this.roster[this.myId()] || {}).hostCamOff) {
+                this.toast('The host has turned off your camera.', true);
+                return;
+            }
             if (!this.videoAllowed()) {
                 this.toast('All ' + MAX_VIDEO + ' camera spots are taken. You can still talk.', true);
                 return;
@@ -543,7 +642,8 @@
         async copyDiagnostics() {
             this.blurFocus();
             const info = { when: new Date().toISOString(), browser: navigator.userAgent, secure: window.isSecureContext,
-                joined: this.joined, listenOnly: this.listenOnly, muted: this.muted, audioContext: this.audioCtx && this.audioCtx.state,
+                joined: this.joined, listenOnly: this.listenOnly, muted: this.muted, micSettings: (this.micTrack && this.micTrack.getSettings) ? this.micTrack.getSettings() : null, headsetHint: 'ask: headphones or speakers? was the video playing while talking?', audioContext: this.audioCtx && this.audioCtx.state,
+                playbackLog: (app.playLog || []).slice(-30),
                 soundBlocked: !!this.soundBlocked, inCall: this.count(), peers: [] };
             for (const id of Object.keys(this.peers)) {
                 const pc = this.peers[id].pc;
@@ -555,8 +655,18 @@
                             const l = stats.get(r.localCandidateId), rm = stats.get(r.remoteCandidateId);
                             row.route = (l && l.candidateType) + ' -> ' + (rm && rm.candidateType);
                         }
-                        if (r.type === 'inbound-rtp' && r.kind === 'audio') row.audioBytesIn = r.bytesReceived;
+                        if (r.type === 'inbound-rtp' && r.kind === 'audio') {
+                            row.audioBytesIn = r.bytesReceived;
+                            row.audioIn = {   // crackle clues: lost packets, jitter, and how much sound the browser had to make up
+                                packetsReceived: r.packetsReceived, packetsLost: r.packetsLost,
+                                jitterSeconds: r.jitter,
+                                concealedPercent: r.totalSamplesReceived ? Math.round(1000 * (r.concealedSamples || 0) / r.totalSamplesReceived) / 10 : undefined,
+                                avgJitterBufferMs: r.jitterBufferEmittedCount ? Math.round(1000 * r.jitterBufferDelay / r.jitterBufferEmittedCount) : undefined,
+                                audioLevel: r.audioLevel
+                            };
+                        }
                         if (r.type === 'outbound-rtp' && r.kind === 'audio') row.audioBytesOut = r.bytesSent;
+                        if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') { row.roundTripMs = r.currentRoundTripTime != null ? Math.round(r.currentRoundTripTime * 1000) : undefined; row.outgoingKbps = r.availableOutgoingBitrate ? Math.round(r.availableOutgoingBitrate / 1000) : undefined; }
                     });
                 } catch (e) { row.statsError = String(e); }
                 info.peers.push(row);
@@ -577,21 +687,27 @@
 
             body.classList.toggle('hidden', !this.joined);
             joinBtn.classList.toggle('hidden', this.joined);
-            if (countEl) countEl.textContent = this.joined ? this.count() + ' in call' : '';
+            if (countEl) countEl.textContent = this.joined ? this.count() + ' in call' : (this.liveCount > 0 ? this.liveCount + ' in call' : '');
+            const card = this.el('callCard');
+            if (card) card.classList.toggle('call-is-live', !this.joined && this.liveCount > 0);
+            if (!this.joined && !joinBtn.disabled) joinBtn.textContent = this.joinLabel();
 
             const mic = this.el('callMicBtn');
             const cam = this.el('callCamBtn');
             if (mic) {
                 mic.classList.toggle('is-muted', this.muted);
                 mic.classList.toggle('is-live', !this.muted);
-                mic.querySelector('.lbl-text').textContent = this.listenOnly ? 'No mic' : (this.muted ? 'Muted' : 'Live');
-                mic.disabled = this.listenOnly;
+                const hm = !!(this.roster[this.myId()] || {}).hostMuted;
+                mic.querySelector('.lbl-text').textContent = this.listenOnly ? 'No mic' : (hm ? 'Muted by host' : (this.muted ? 'Muted' : 'Live'));
+                mic.disabled = this.listenOnly || hm;
                 mic.title = this.muted ? 'Unmute your microphone' : 'Mute your microphone';
             }
             if (cam) {
                 cam.classList.toggle('active', this.camOn);
                 cam.querySelector('.lbl-text').textContent = this.camOn ? 'Camera on' : 'Camera';
-                const blocked = !this.videoAllowed() && !this.camOn;
+                const hc = !!(this.roster[this.myId()] || {}).hostCamOff;
+                const blocked = (!this.videoAllowed() && !this.camOn) || hc;
+                if (hc) cam.querySelector('.lbl-text').textContent = 'Off by host';
                 cam.disabled = blocked;
                 cam.title = blocked ? 'All ' + MAX_VIDEO + ' camera spots are taken' : (this.camOn ? 'Turn camera off' : 'Turn camera on');
             }
@@ -650,13 +766,36 @@
                     statEl.textContent = label;
                 } else if (statEl) { statEl.remove(); }
 
-                const muted = mine ? this.muted : r.muted;
+                const muted = mine ? this.muted : (r.muted || r.hostMuted);
                 el.classList.toggle('is-muted', !!muted);
+                el.classList.toggle('host-muted', !!r.hostMuted);
+                // host-only moderation buttons on other people's tiles
+                let mod = el.querySelector('.tile-mod');
+                if (app.isHost && !mine) {
+                    if (!mod) {
+                        mod = document.createElement('div'); mod.className = 'tile-mod';
+                        mod.innerHTML = '<button type="button" class="tile-mod-btn" data-act="mute"></button><button type="button" class="tile-mod-btn" data-act="cam"></button><button type="button" class="tile-mod-btn" data-act="remove"></button>';
+                        mod.addEventListener('click', ev => {
+                            const b = ev.target.closest('button'); if (!b) return; ev.stopPropagation();
+                            const act = b.dataset.act, who = el.dataset.id;
+                            if (act === 'mute') this.hostToggleMute(who); else if (act === 'cam') this.hostToggleCam(who); else if (act === 'remove') this.hostRemove(who);
+                            b.blur();
+                        });
+                        el.appendChild(mod);
+                    }
+                    const nm = r.name || 'this person';
+                    const [bm, bc, br] = mod.querySelectorAll('button');
+                    bm.innerHTML = MIC_OFF_SVG; bm.classList.toggle('on', !!r.hostMuted);
+                    bm.title = r.hostMuted ? 'Let ' + nm + ' unmute again' : 'Mute ' + nm + ' (they cannot unmute until you allow it)';
+                    bc.innerHTML = CAM_OFF_SVG; bc.classList.toggle('on', !!r.hostCamOff);
+                    bc.title = r.hostCamOff ? 'Allow ' + nm + "'s camera again" : 'Turn off ' + nm + "'s camera";
+                    br.innerHTML = REMOVE_SVG; br.title = 'Remove ' + nm + ' from the call';
+                } else if (mod) { mod.remove(); }
                 el.querySelector('.tile-mic').innerHTML = muted ? MIC_OFF_SVG : MIC_ON_SVG;
 
                 // video
                 const stream = mine ? (this.camOn ? this.camStream : null)
-                                    : (r.cam && this.peers[id] ? this.peers[id].videoStream : null);
+                                    : (r.cam && !r.hostCamOff && this.peers[id] ? this.peers[id].videoStream : null);
                 const media = el.querySelector('.tile-media');
                 if (stream) {
                     if (!t.videoEl) {
@@ -679,6 +818,8 @@
     };
 
     const MIC_ON_SVG = '<svg class="i i-sm" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+    const CAM_OFF_SVG = '<svg class="i i-sm" viewBox="0 0 24 24"><path d="M3 3l18 18M2 8v8a2 2 0 0 0 2 2h9M16 10.5l5-3v9M13 6H4.5"/></svg>';
+    const REMOVE_SVG = '<svg class="i i-sm" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>';
     const MIC_OFF_SVG = '<svg class="i i-sm" viewBox="0 0 24 24"><path d="M3 3l18 18M9 9v2a3 3 0 0 0 5.1 2.1M15 9.3V6a3 3 0 0 0-5.7-1.3M5 11a7 7 0 0 0 11.2 5.6M19 11a7 7 0 0 1-.6 2.8M12 18v3"/></svg>';
 
     // Best-effort goodbye when the tab closes (the heartbeat timeout covers the rest)

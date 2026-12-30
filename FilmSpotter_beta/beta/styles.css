@@ -575,3 +575,31 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border-radius
 .ms-who { font-size: 11px; color: var(--muted); text-align: right; margin-top: 10px; }
 .ms-badge { font-size: 10.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; padding: 1px 7px; border-radius: 999px; margin-left: 6px; color: var(--muted); border: 1px solid var(--line-2); vertical-align: 1px; }
 .ms-badge.live { color: #6fd3a0; border-color: #2c5e47; }
+
+/* Sync button: yellow = synced, play-button blue = unsynced */
+.tbtn.sync-on { color: #1a1405; background: var(--signal); border-color: var(--signal); }
+.tbtn.sync-on:hover { background: #f8c862; color: #1a1405; }
+.tbtn.sync-off { color: #fff; background: var(--accent-2); border-color: transparent; }
+.tbtn.sync-off:hover { background: #3a78c6; color: #fff; }
+.decouple-banner { background: var(--accent-bg); border-color: rgba(76, 155, 232, 0.45); }
+.decouple-banner b { color: var(--accent); }
+.pw-row { display: flex; gap: 8px; margin: 0 0 10px; }
+.pw-row input { flex: 1; min-width: 0; margin: 0 !important; }
+.pw-error { color: #ff8a80; font-size: 13px; margin: 8px 0 0; min-height: 18px; }
+
+/* ---- call awareness + host controls ---- */
+.call-card.call-is-live { border-color: #2c5e47; box-shadow: 0 0 0 1px rgba(111, 211, 160, .25); }
+.call-card.call-is-live .call-count { color: #6fd3a0; border-color: #2c5e47; }
+.call-card.call-is-live .call-count::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #6fd3a0; margin-right: 6px; animation: callPulse 1.6s ease-in-out infinite; }
+.call-card.call-is-live #callJoinBtn { background: var(--accent-2); color: #fff; border-color: transparent; animation: callGlow 2.2s ease-in-out infinite; }
+@keyframes callPulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@keyframes callGlow { 0%, 100% { box-shadow: 0 0 0 0 rgba(76,155,232,.0); } 50% { box-shadow: 0 0 0 4px rgba(76,155,232,.28); } }
+@media (prefers-reduced-motion: reduce) { .call-card.call-is-live .call-count::before, .call-card.call-is-live #callJoinBtn { animation: none; } }
+.tile-mod { position: absolute; bottom: 2px; right: 3px; display: none; gap: 3px; z-index: 3; padding: 1px 2px; border-radius: 8px; background: var(--bg-2, #141923); }
+.call-tile:hover .tile-mod, .tile-mod:focus-within { display: flex; }
+@media (hover: none) { .tile-mod { display: flex; } }
+.tile-mod-btn { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border-radius: 6px; border: 1px solid var(--line-2); background: rgba(14,17,23,.88); color: var(--text-2); cursor: pointer; }
+.tile-mod-btn .i { width: 13px; height: 13px; }
+.tile-mod-btn:hover { color: #fff; border-color: #3b4660; }
+.tile-mod-btn.on { background: #7a2a2a; border-color: #b04a4a; color: #fff; }
+.call-tile.host-muted .tile-name::after { content: ' · muted by host'; color: #ff8a80; font-weight: 500; }
